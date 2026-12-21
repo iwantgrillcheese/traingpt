@@ -111,8 +111,10 @@ export function TodayScreen() {
   const heroIsRest = isRestSession(heroSession);
   const duration = formatMinutes(heroSession?.duration);
   const goal = heroSession?.details?.replace(/Purpose:|Workout:|Intensity:/gi, '').trim();
-  const upcoming = (browsing ? visible : sessions.filter(item => item.date && item.date >= todayKey))
+  const remaining = (browsing ? visible : sessions.filter(item => item.date && item.date >= todayKey))
     .filter(item => item.id !== heroSession?.id);
+  const upcoming = browsing ? remaining : remaining.filter(item => !getCompletionStatus(item, completed));
+  const loggedToday = browsing ? [] : remaining.filter(item => item.date === todayKey && getCompletionStatus(item, completed));
   const progress = pointStats.available ? Math.min(100, 100 * pointStats.earned / pointStats.available) : 0;
   const heading = browsing ? formatDay(browsing) : 'Today';
   const state = status === 'done' ? (heroViaStrava ? 'Via Strava' : 'Completed') :
@@ -219,6 +221,14 @@ export function TodayScreen() {
           <View>
             <Text style={styles.section}>{browsing ? 'Also on this day' : 'Coming up'}</Text>
             {(browsing ? upcoming : upcoming.slice(0, Math.max(3, visible.length - 1))).map(session => (
+              <SessionCard key={session.id} session={session} completed={completed} stravaActivities={stravaActivities} onPress={() => setSelectedSession(session)} />
+            ))}
+          </View>
+        ) : null}
+        {loggedToday.length ? (
+          <View>
+            <Text style={styles.section}>Logged today</Text>
+            {loggedToday.map(session => (
               <SessionCard key={session.id} session={session} completed={completed} stravaActivities={stravaActivities} onPress={() => setSelectedSession(session)} />
             ))}
           </View>
