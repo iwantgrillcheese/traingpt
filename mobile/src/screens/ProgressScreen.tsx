@@ -215,14 +215,14 @@ export function ProgressScreen() {
       >
         <Text style={styles.heading}>Readiness</Text>
         <View style={styles.heroCard}>
-          <Text style={[styles.kicker, { color: colors.mist }]}>Race score</Text>
+          <Text style={[styles.kicker, { color: colors.onGraphite }]}>Race score</Text>
           <View style={styles.scoreLine}>
             <Text style={styles.scoreValue}>{readiness.hasTrainingData ? readiness.score : '—'}</Text>
             <Text style={styles.scoreMax}>/100</Text>
           </View>
           <Text style={styles.title}>{readiness.headline}</Text>
           <Text style={styles.subtitle}>Target <Text style={styles.bold}>80+</Text> by race week.</Text>
-          <View style={styles.progressTrack}><View style={[styles.progressFill, { backgroundColor: colors.lime, width: `${readiness.hasTrainingData ? clamp(readiness.score, 0, 100) : 0}%` }]} /></View>
+          <View style={[styles.progressTrack, { backgroundColor: '#343741' }]}><View style={[styles.progressFill, { backgroundColor: colors.accentLight, width: `${readiness.hasTrainingData ? clamp(readiness.score, 0, 100) : 0}%` }]} /></View>
           <Text style={styles.targetCopy}>{readiness.label} · {readiness.pointsToGo} pts left this week</Text>
         </View>
 
@@ -298,16 +298,16 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   kicker: { ...typography.kicker, color: colors.faint },
   heading: { ...typography.title, color: colors.ink, marginBottom: 18 },
-  heroCard: { backgroundColor: colors.forest, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 20, ...shadow.card },
+  heroCard: { backgroundColor: colors.graphite, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 20, ...shadow.card },
   scoreLine: { marginTop: 14, flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
   scoreValue: { color: colors.surface, fontSize: 68, lineHeight: 70, fontWeight: '800', letterSpacing: -3.2 },
-  scoreMax: { color: colors.mist, fontSize: 18, lineHeight: 36, fontWeight: '700' },
+  scoreMax: { color: colors.onGraphite, fontSize: 18, lineHeight: 36, fontWeight: '700' },
   title: { marginTop: 10, color: colors.surface, fontSize: 25, lineHeight: 29, fontWeight: '800', letterSpacing: -0.9 },
-  subtitle: { marginTop: 8, color: colors.mist, fontSize: 14, lineHeight: 21, fontWeight: '500' },
+  subtitle: { marginTop: 8, color: colors.onGraphite, fontSize: 14, lineHeight: 21, fontWeight: '500' },
   bold: { color: colors.surface, fontWeight: '800' },
   progressTrack: { marginTop: 18, height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceMuted, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: radius.pill, backgroundColor: colors.success },
-  targetCopy: { marginTop: 9, color: colors.mist, fontSize: 13, fontWeight: '600', lineHeight: 19 },
+  targetCopy: { marginTop: 9, color: colors.onGraphite, fontSize: 13, fontWeight: '600', lineHeight: 19 },
   card: { marginTop: 14, backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 16, ...shadow.card },
   cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 12 },
   resetText: { color: colors.muted, fontSize: 12, fontWeight: '600' },

@@ -29,7 +29,7 @@ function CoreTabs({ initialRouteName }: { initialRouteName: keyof RootTabs }) {
       initialRouteName={initialRouteName}
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.ink,
+        tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.faint,
         tabBarStyle: [styles.tabBar, { height: 60 + inset, paddingBottom: inset }],
         tabBarItemStyle: styles.tabItem,

@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 36, lineHeight: 42, fontWeight: '800', letterSpacing: -1.5 },
   subtitle: { marginTop: 12, color: colors.inkSoft, fontSize: 16, lineHeight: 24, fontWeight: '500' },
   weekCard: { marginTop: 12, backgroundColor: colors.surface, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, overflow: 'hidden', ...shadow.card },
-  weekCardActive: { borderColor: '#88ae9a', backgroundColor: '#ffffff' },
+  weekCardActive: { borderColor: '#c7d4ff', backgroundColor: '#ffffff' },
   weekHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   weekTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   weekLabel: { color: colors.ink, fontSize: 22, fontWeight: '900', letterSpacing: -0.8 },

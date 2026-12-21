@@ -54,12 +54,12 @@ export function SessionCard({ session, completed = [], stravaActivities = [], on
 const icons = { Swim: 'swim', Bike: 'bike', Run: 'run', Brick: 'layers-outline', Strength: 'dumbbell', Rest: 'weather-night', Session: 'pulse' } as const;
 
 export function SportIcon({ sport, light }: { sport: string; light?: boolean }) {
-  return <MaterialCommunityIcons name={icons[normalizeSport(sport)]} size={24} color={light ? colors.lime : colors.forest} />;
+  return <MaterialCommunityIcons name={icons[normalizeSport(sport)]} size={24} color={light ? colors.surface : colors.graphite} />;
 }
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.borderStrong },
-  icon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandSoft, borderRadius: 14 },
+  icon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceMuted, borderRadius: 21 },
   meta: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   title: { color: colors.ink, fontSize: 17, fontWeight: '700', letterSpacing: -0.4 },
 });

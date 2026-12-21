@@ -666,7 +666,7 @@ const styles = StyleSheet.create({
   reviewLabel: { marginTop: 5, color: colors.muted, fontSize: 12, fontWeight: '800' },
   errorBox: { marginTop: 14, borderRadius: radius.md, backgroundColor: '#fff1f2', borderWidth: 1, borderColor: '#fecdd3', padding: 13 },
   error: { color: colors.danger, fontWeight: '800', lineHeight: 20 },
-  successBox: { marginTop: 14, borderRadius: radius.md, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: '#bbf7d0', padding: 13 },
+  successBox: { marginTop: 14, borderRadius: radius.md, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: '#bfd1ff', padding: 13 },
   success: { color: colors.success, fontWeight: '800', lineHeight: 20 },
   footerActions: { marginTop: 22, flexDirection: 'row', gap: 12 },
   backButton: { width: 96, minHeight: 54, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
@@ -683,3 +683,4 @@ const styles = StyleSheet.create({
   stravaStatValueSmall: { color: colors.ink, fontSize: 21, fontWeight: '800' },
   stravaStatLabel: { marginTop: 5, color: colors.muted, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 },
 });
+

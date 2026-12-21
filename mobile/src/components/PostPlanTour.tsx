@@ -128,14 +128,14 @@ const styles = StyleSheet.create({
     marginTop: 28,
     minHeight: 210,
     borderRadius: radius.xxl,
-    backgroundColor: '#07522f',
+    backgroundColor: '#152044',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     ...shadow.hero,
   },
-  orbitOuter: { width: 150, height: 150, borderRadius: 999, backgroundColor: 'rgba(134,239,172,0.18)', alignItems: 'center', justifyContent: 'center' },
-  orbitMid: { width: 112, height: 112, borderRadius: 999, backgroundColor: '#86efac', alignItems: 'center', justifyContent: 'center' },
+  orbitOuter: { width: 150, height: 150, borderRadius: 999, backgroundColor: 'rgba(126,161,255,0.18)', alignItems: 'center', justifyContent: 'center' },
+  orbitMid: { width: 112, height: 112, borderRadius: 999, backgroundColor: '#99b5ff', alignItems: 'center', justifyContent: 'center' },
   orbitInner: { width: 70, height: 70, borderRadius: 999, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   orbitText: { color: colors.surface, fontSize: 32, fontWeight: '900' },
   statPill: { position: 'absolute', bottom: 18, overflow: 'hidden', borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', color: colors.surface, paddingHorizontal: 13, paddingVertical: 8, fontSize: 13, fontWeight: '900' },
@@ -154,3 +154,4 @@ const styles = StyleSheet.create({
   primaryText: { color: colors.surface, fontSize: 16, fontWeight: '900' },
   secondaryText: { color: colors.ink, fontSize: 16, fontWeight: '900' },
 });
+

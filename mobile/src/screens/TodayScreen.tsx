@@ -2,7 +2,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { dateIsPaused, type TrainingPause } from '../utils/trainingPause';
 import { completionMatches, sessionIsComplete } from '../utils/sessionCompletion';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../design/theme';
 import { useAuth } from '../auth/AuthProvider';
@@ -15,6 +15,16 @@ import { CoachUpdateCard } from '../components/CoachUpdateCard';
 import { cleanTitle, formatDay, formatMinutes, getNextSession, getTodaysSessions, normalizeSport, getCompletionStatus } from '../utils/training';
 import { getActiveWeekReferenceDate, getSessionPoints, getWeeklyPointStats } from '../utils/sessionPoints';
 import { sessionHasSameDayStravaMatch } from '../utils/stravaMatching';
+
+const photos = {
+  Bike: require('../art/bike.jpg'),
+  Brick: require('../art/bike.jpg'),
+  Run: require('../art/run.jpg'),
+  Swim: require('../art/swim.jpg'),
+  Strength: require('../art/strength.jpg'),
+  Rest: null,
+  Session: null,
+};
 
 function dateKey(date: Date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
@@ -109,6 +119,7 @@ export function TodayScreen() {
   const heroViaStrava = heroSession && status === 'done' ? sessionHasSameDayStravaMatch(heroSession, stravaActivities) : false;
   const raceCountdown = weeksToRace(plan);
   const heroIsRest = isRestSession(heroSession);
+  const photo = !heroIsRest && heroSession ? photos[normalizeSport(heroSession.sport)] : null;
   const duration = formatMinutes(heroSession?.duration);
   const goal = heroSession?.details?.replace(/Purpose:|Workout:|Intensity:/gi, '').trim();
   const remaining = (browsing ? visible : sessions.filter(item => item.date && item.date >= todayKey))
@@ -164,7 +175,10 @@ export function TodayScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       >
         <View style={styles.row}>
-          <Text style={styles.brand}>TrainGPT</Text>
+          <View style={styles.logo}>
+            <View style={styles.slash} /><View style={styles.slash} />
+            <Text style={styles.brand}>TrainGPT</Text>
+          </View>
           <Text style={styles.meta}>{raceCountdown ?? today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</Text>
         </View>
         <View style={styles.row}>
@@ -184,8 +198,8 @@ export function TodayScreen() {
                 onPress={() => setSelectedDay(key === todayKey ? null : key)} style={[styles.day, active && styles.active]}>
                 <Text style={[styles.initial, active && styles.onDark]}>{day.toLocaleDateString('en-US', { weekday: 'narrow' })}</Text>
                 <Text style={[styles.number, active && styles.onDark]}>{day.getDate()}</Text>
-                <View style={styles.marker}>{done ? <Feather name="check" size={13} color={active ? colors.lime : colors.success} />
-                  : items.length ? <View style={[styles.dot, active && { backgroundColor: colors.lime }]} /> : null}</View>
+                <View style={styles.marker}>{done ? <Feather name="check" size={13} color={active ? colors.surface : colors.success} />
+                  : items.length ? <View style={[styles.dot, active && { backgroundColor: colors.surface }]} /> : null}</View>
               </Pressable>
             );
           })}
@@ -194,17 +208,26 @@ export function TodayScreen() {
         {heroSession ? (
           <Pressable accessibilityRole="button" onPress={() => setSelectedSession(heroSession)}
             style={({ pressed }) => [styles.hero, pressed && { opacity: 0.93 }]}>
-            <View style={styles.row}>
+            {photo ? (
+              <View pointerEvents="none" style={styles.photo}>
+                <Image source={photo} style={{ width: '100%', height: '100%' }} resizeMode="cover" accessible={false} />
+                <Image source={require('../art/fade.png')} style={styles.fade} resizeMode="stretch" accessible={false} />
+              </View>
+            ) : null}
+            <View style={[styles.sportRow, photo && styles.photoSpace]}>
               <SportIcon light sport={normalizeSport(heroSession.sport)} />
-              <Text style={styles.sport}>{!browsing && heroSession.date !== todayKey ? formatDay(heroSession.date) + ' · ' : ''}{normalizeSport(heroSession.sport)}</Text>
-              <Text style={styles.state}>{state}</Text>
+              <Text style={styles.sport}>{normalizeSport(heroSession.sport)}</Text>
             </View>
+            {!browsing && heroSession.date !== todayKey ? <Text style={styles.future}>{formatDay(heroSession.date)}</Text> : null}
             <Text style={styles.workout}>{heroIsRest ? 'Rest day' : cleanTitle(heroSession.title)}</Text>
-            {duration && !heroIsRest ? <Text style={styles.duration}>{duration}</Text> : null}
+            <View style={styles.metrics}>
+              {duration && !heroIsRest ? <Text style={styles.duration}>{duration}</Text> : null}
+              {state ? <Text style={styles.state}>{duration && !heroIsRest ? '·   ' : ''}{state}</Text> : null}
+            </View>
             {goal ? <Text style={styles.goal} numberOfLines={3}>{goal}</Text> : null}
             <View style={styles.action}>
               <Text style={styles.button}>{heroIsRest ? 'Recovery notes' : status || heroSession.training_paused ? 'View session' : 'View workout'}</Text>
-              <Feather name="arrow-up-right" size={21} color={colors.ink} />
+              <Feather name="arrow-right" size={21} color={colors.surface} />
             </View>
           </Pressable>
         ) : <Text style={styles.empty}>No workout scheduled {browsing ? 'for this day' : 'today'}.</Text>}
@@ -254,31 +277,39 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   loadingText: { marginTop: 12, color: colors.muted },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  brand: { color: colors.ink, fontSize: 19, fontWeight: '900', letterSpacing: -0.9 },
+  logo: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 3 },
+  slash: { width: 6, height: 17, backgroundColor: colors.accent, transform: [{ skewX: '-23deg' }] },
+  brand: { marginLeft: 5, color: colors.ink, fontSize: 19, fontWeight: '900', letterSpacing: -0.9 },
   meta: { color: colors.muted, fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
   title: { ...typography.title, color: colors.ink, marginVertical: 15, flexShrink: 1 },
   link: { color: colors.success, fontWeight: '700' },
   days: { flexDirection: 'row', gap: 4, marginBottom: 18 },
   day: { flex: 1, alignItems: 'center', paddingTop: 8, paddingBottom: 4, borderRadius: 14, gap: 3 },
-  active: { backgroundColor: colors.forest },
+  active: { backgroundColor: colors.accent },
   initial: { color: colors.muted, fontSize: 11, fontWeight: '600' },
   number: { color: colors.ink, fontSize: 16, fontWeight: '700' },
   onDark: { color: colors.surface },
   marker: { height: 13, justifyContent: 'center' },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.success },
   error: { color: colors.danger, marginBottom: 16 },
-  hero: { backgroundColor: colors.forest, padding: 21, borderRadius: 23 },
-  sport: { ...typography.kicker, color: colors.lime, flex: 1 },
-  state: { color: colors.mist, fontSize: 13, fontWeight: '600', flexShrink: 1 },
-  workout: { color: colors.surface, fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -1.25, marginTop: 18 },
-  duration: { color: colors.lime, fontSize: 24, fontWeight: '600', letterSpacing: -0.6, marginTop: 5 },
-  goal: { marginTop: 12, color: colors.mist, fontSize: 15, lineHeight: 21 },
-  action: { marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 50, padding: 14, backgroundColor: colors.lime, borderRadius: 14 },
-  button: { color: colors.ink, fontWeight: '700', fontSize: 16, flexShrink: 1 },
+  hero: { backgroundColor: '#000', padding: 19, borderRadius: 20, overflow: 'hidden' },
+  photo: { position: 'absolute', top: 0, left: 0, right: 0, height: 188, overflow: 'hidden' },
+  fade: { position: 'absolute', bottom: 0, width: '100%', height: 105 },
+  sportRow: { flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', marginBottom: 14 },
+  photoSpace: { marginBottom: 92 },
+  sport: { ...typography.kicker, color: colors.surface },
+  future: { color: colors.onGraphite, marginBottom: 5, fontWeight: '600' },
+  workout: { color: colors.surface, fontSize: 31, lineHeight: 35, fontWeight: '800', letterSpacing: -1.2 },
+  metrics: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 9, marginTop: 6 },
+  duration: { color: colors.surface, fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  state: { color: colors.onGraphite, fontSize: 15, fontWeight: '500' },
+  goal: { marginTop: 11, color: colors.onGraphite, fontSize: 15, lineHeight: 21 },
+  action: { marginTop: 19, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 50, paddingHorizontal: 17, paddingVertical: 12, backgroundColor: colors.accent, borderRadius: 13 },
+  button: { color: colors.surface, fontWeight: '700', fontSize: 16, flexShrink: 1 },
   empty: { backgroundColor: colors.surface, borderRadius: radius.card, padding: 22, color: colors.ink, fontSize: 17 },
-  week: { paddingVertical: 22 },
+  week: { paddingVertical: 18 },
   label: { fontWeight: '700', color: colors.ink, fontSize: 16 },
-  track: { marginTop: 10, backgroundColor: colors.border, borderRadius: 4, height: 7 },
-  fill: { backgroundColor: colors.success, height: 7, borderRadius: 4 },
+  track: { marginTop: 10, backgroundColor: colors.border, borderRadius: 4, height: 5 },
+  fill: { backgroundColor: colors.success, height: 5, borderRadius: 4 },
   section: { color: colors.ink, fontWeight: '800', fontSize: 22, letterSpacing: -0.7, marginVertical: 10 },
 });
