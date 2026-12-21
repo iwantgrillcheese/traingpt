@@ -1,3 +1,5 @@
+import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dateIsPaused, type TrainingPause } from '../utils/trainingPause';
 import { completionMatches, sessionIsComplete } from '../utils/sessionCompletion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -63,6 +65,7 @@ function groupByWeek(sessions: SessionRow[], completed: CompletedSessionRow[]): 
 }
 
 export function ScheduleScreen() {
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [completed, setCompleted] = useState<CompletedSessionRow[]>([]);
@@ -89,7 +92,7 @@ export function ScheduleScreen() {
     setLoading(false);
   }, [user?.id]);
 
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const refresh = async () => {
     setRefreshing(true);
@@ -152,12 +155,10 @@ export function ScheduleScreen() {
 
   return (
     <>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}>
+      <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: insets.top + 18 }]} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}>
         <View style={styles.header}>
-          <Text style={styles.kicker}>Training calendar</Text>
           <Text style={styles.title}>Schedule</Text>
           {paused ? <Text style={styles.subtitle}>Training paused. Paused sessions do not count as missed. Resume from the web calendar when ready.</Text> : null}
-          <Text style={styles.subtitle}>Open each training week to see the work. Tap any session to view details or bank points.</Text>
         </View>
 
         {weeks.length ? weeks.map((week) => {
@@ -185,6 +186,7 @@ export function ScheduleScreen() {
                       {items.map((session) => (
                         <SessionCard
                           key={session.id}
+                          hideDate
                           session={session}
                           completed={completed}
                           stravaActivities={stravaActivities}
@@ -220,14 +222,14 @@ export function ScheduleScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.pageX, paddingTop: 62, paddingBottom: 132 },
+  content: { padding: spacing.pageX, paddingBottom: 40 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   header: { marginBottom: 18 },
   kicker: { color: colors.faint, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.8 },
-  title: { marginTop: 12, color: colors.ink, fontSize: 46, lineHeight: 47, fontWeight: '900', letterSpacing: -2.4 },
+  title: { color: colors.ink, fontSize: 36, lineHeight: 42, fontWeight: '800', letterSpacing: -1.5 },
   subtitle: { marginTop: 12, color: colors.inkSoft, fontSize: 16, lineHeight: 24, fontWeight: '500' },
   weekCard: { marginTop: 12, backgroundColor: colors.surface, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, overflow: 'hidden', ...shadow.card },
-  weekCardActive: { borderColor: '#86efac', backgroundColor: '#fbfffb' },
+  weekCardActive: { borderColor: '#88ae9a', backgroundColor: '#ffffff' },
   weekHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   weekTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   weekLabel: { color: colors.ink, fontSize: 22, fontWeight: '900', letterSpacing: -0.8 },
@@ -243,3 +245,4 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.ink, fontSize: 23, fontWeight: '900', letterSpacing: -0.8 },
   emptyText: { marginTop: 8, color: colors.muted, fontSize: 14, lineHeight: 22 },
 });
+

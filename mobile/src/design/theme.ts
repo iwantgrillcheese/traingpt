@@ -1,21 +1,24 @@
 export const colors = {
-  background: '#fbfaf8',
+  lime: '#d5f987',
+  forest: '#093e31',
+  mist: '#c7e0d4',
+  background: '#f6f7f2',
   surface: '#ffffff',
-  surfaceMuted: '#f4f1ec',
-  ink: '#09090b',
-  inkSoft: '#3f3f46',
-  muted: '#71717a',
-  faint: '#a1a1aa',
-  border: '#e7e3dc',
-  borderStrong: '#d6d3cd',
-  brand: '#09090b',
-  brandSoft: '#efeae2',
+  surfaceMuted: '#ecefe8',
+  ink: '#102f27',
+  inkSoft: '#39534b',
+  muted: '#566c63',
+  faint: '#60746b',
+  border: '#dfe5dc',
+  borderStrong: '#c6d2ca',
+  brand: '#102f27',
+  brandSoft: '#e0ede5',
   cream: '#fffaf2',
   topography: '#d8bda0',
 
   // Core semantic palette. Keep greens intentionally narrow so readiness,
   // points, and completion states feel like one premium system.
-  success: '#1f6b4f',
+  success: '#12634c',
   successSoft: '#eaf4ef',
   successMuted: '#f4faf6',
 
@@ -36,25 +39,25 @@ export const colors = {
 export const radius = {
   // Use two visual radii across the app: cards and pills. The legacy aliases
   // intentionally map back to those two values to avoid a noisy UI system.
-  card: 24,
+  card: 18,
   pill: 999,
-  sm: 24,
-  md: 24,
-  lg: 24,
-  xl: 24,
-  xxl: 24,
+  sm: 18,
+  md: 18,
+  lg: 18,
+  xl: 18,
+  xxl: 18,
 } as const;
 
 export const spacing = {
   pageX: 20,
   pageTop: 72,
-  pageBottom: 124,
+  pageBottom: 44,
 } as const;
 
 export const shadow = {
   card: {
     shadowColor: '#18181b',
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.025,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 2,
@@ -69,7 +72,7 @@ export const shadow = {
   floating: {
     shadowColor: '#18181b',
     shadowOpacity: 0.18,
-    shadowRadius: 24,
+    shadowRadius: 18,
     shadowOffset: { width: 0, height: 12 },
     elevation: 10,
   },
@@ -106,6 +109,7 @@ export const sportColors = {
   Run: colors.success,
   Brick: '#7c3aed',
   Strength: '#6366f1',
-  Rest: '#a1a1aa',
+  Rest: '#60746b',
   Session: colors.ink,
 } as const;
+

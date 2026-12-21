@@ -1,33 +1,29 @@
+import { useFocusEffect } from '@react-navigation/native';
 import { dateIsPaused, type TrainingPause } from '../utils/trainingPause';
 import { completionMatches, sessionIsComplete } from '../utils/sessionCompletion';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius, shadow, spacing, typography } from '../design/theme';
+import { colors, radius, spacing, typography } from '../design/theme';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../lib/supabase';
 import type { CompletedSessionRow, PlanRow, SessionRow, StravaActivityRow } from '../types';
-import { SessionCard } from '../components/SessionCard';
+import Feather from '@expo/vector-icons/Feather';
+import { SessionCard, SportIcon } from '../components/SessionCard';
 import { SessionDetailSheet } from '../components/SessionDetailSheet';
 import { CoachUpdateCard } from '../components/CoachUpdateCard';
 import { cleanTitle, formatDay, formatMinutes, getNextSession, getTodaysSessions, normalizeSport, getCompletionStatus } from '../utils/training';
 import { getActiveWeekReferenceDate, getSessionPoints, getWeeklyPointStats } from '../utils/sessionPoints';
 import { sessionHasSameDayStravaMatch } from '../utils/stravaMatching';
 
-function formatToday() {
-  return new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
+function dateKey(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
 function startOfToday() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return today;
-}
-
-function isFutureSession(date?: string | null) {
-  if (!date) return false;
-  const sessionDate = new Date(`${date}T00:00:00`);
-  return sessionDate > startOfToday();
 }
 
 function weeksToRace(plan?: PlanRow | null) {
@@ -46,18 +42,6 @@ function isRestSession(session?: SessionRow | null) {
   const sport = normalizeSport(session.sport);
   const text = `${session.title ?? ''} ${session.details ?? ''}`.toLowerCase();
   return sport === 'Rest' || text.includes('rest day') || text === 'rest' || text.includes('recovery day');
-}
-
-function cleanGoalText(session?: SessionRow | null) {
-  const raw = session?.details?.replace(/Purpose:|Workout:|Intensity:/gi, '').trim();
-  if (raw) return raw;
-  return 'Complete the work calmly. Bank the points. Keep the week moving.';
-}
-
-function restGoalText(session?: SessionRow | null) {
-  const raw = session?.details?.replace(/Purpose:|Workout:|Intensity:/gi, '').trim();
-  if (raw) return raw;
-  return 'Recharge, keep stress low, and let the work absorb. Optional: 10–15 minutes of easy mobility, light stretching, or a relaxed walk.';
 }
 
 export function TodayScreen() {
@@ -96,7 +80,7 @@ export function TodayScreen() {
     setLoading(false);
   }, [user?.id]);
 
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const refresh = async () => {
     setRefreshing(true);
@@ -104,21 +88,35 @@ export function TodayScreen() {
     setRefreshing(false);
   };
 
-  const todaysSessions = useMemo(() => getTodaysSessions(sessions), [sessions]);
-  const nextSession = useMemo(() => getNextSession(sessions), [sessions]);
-  const todayRestSession = todaysSessions.find(isRestSession) ?? null;
-  const heroSession = todayRestSession ?? todaysSessions.find((session) => !isRestSession(session)) ?? nextSession;
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const today = startOfToday();
+  const todayKey = dateKey(today);
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(today);
+    day.setDate(day.getDate() - (today.getDay() + 6) % 7 + index);
+    return day;
+  });
+  const browsing = selectedDay && days.some(day => dateKey(day) === selectedDay) ? selectedDay : null;
+  const todaysSessions = getTodaysSessions(sessions);
+  const nextSession = getNextSession(sessions);
+  const visible = browsing ? sessions.filter(item => item.date === browsing) : todaysSessions;
+  const heroSession = visible.find(item => !isRestSession(item) && !item.training_paused && !getCompletionStatus(item, completed))
+    ?? visible[0] ?? (browsing ? null : nextSession);
+  const status = heroSession ? getCompletionStatus(heroSession, completed) : null;
   const activeWeekDate = useMemo(() => getActiveWeekReferenceDate(sessions), [sessions]);
   const pointStats = useMemo(() => getWeeklyPointStats(sessions, completed, activeWeekDate), [sessions, completed, activeWeekDate]);
   const heroPoints = heroSession ? getSessionPoints(heroSession) : 0;
-  const heroViaStrava = heroSession ? sessionHasSameDayStravaMatch(heroSession, stravaActivities) : false;
+  const heroViaStrava = heroSession && status === 'done' ? sessionHasSameDayStravaMatch(heroSession, stravaActivities) : false;
   const raceCountdown = weeksToRace(plan);
-  const isToday = Boolean(todaysSessions.length);
   const heroIsRest = isRestSession(heroSession);
-  const upcoming = useMemo(
-    () => sessions.filter((session) => new Date(`${session.date}T00:00:00`) >= startOfToday() && session.id !== heroSession?.id).slice(0, 3),
-    [heroSession?.id, sessions]
-  );
+  const duration = formatMinutes(heroSession?.duration);
+  const goal = heroSession?.details?.replace(/Purpose:|Workout:|Intensity:/gi, '').trim();
+  const upcoming = (browsing ? visible : sessions.filter(item => item.date && item.date >= todayKey))
+    .filter(item => item.id !== heroSession?.id);
+  const progress = pointStats.available ? Math.min(100, 100 * pointStats.earned / pointStats.available) : 0;
+  const heading = browsing ? formatDay(browsing) : 'Today';
+  const state = status === 'done' ? (heroViaStrava ? 'Via Strava' : 'Completed') :
+    heroSession?.training_paused ? 'Paused' : status === 'skipped' ? 'Skipped' : heroPoints && !heroIsRest ? `${heroPoints} pts` : '';
 
   const updateSessionLocally = (updated: SessionRow) => {
     setSessions((prev) => prev.map((session) => (session.id === updated.id ? { ...session, ...updated } : session)));
@@ -160,68 +158,67 @@ export function TodayScreen() {
     <>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 22 }]}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 14 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       >
-        <View style={styles.header}>
+        <View style={styles.row}>
           <Text style={styles.brand}>TrainGPT</Text>
-          <Text style={styles.date}>{formatToday()}</Text>
-          <Text style={styles.title}>{heroIsRest ? 'Rest up today' : isToday ? 'Do this today' : 'Up next'}</Text>
-          <Text style={styles.subtitle}>{heroIsRest ? 'Recovery is part of the plan. Take the easy day seriously.' : raceCountdown ?? 'Your daily training work, simplified.'}</Text>
+          <Text style={styles.meta}>{raceCountdown ?? today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</Text>
         </View>
-
+        <View style={styles.row}>
+          <Text style={styles.title}>{heading}</Text>
+          {browsing ? <Pressable hitSlop={10} onPress={() => setSelectedDay(null)}><Text style={styles.link}>Today</Text></Pressable>
+            : <Text style={styles.meta}>{formatDay(todayKey)}</Text>}
+        </View>
+        <View style={styles.days}>
+          {days.map(day => {
+            const key = dateKey(day);
+            const active = key === (browsing ?? todayKey);
+            const items = sessions.filter(item => item.date === key && !item.training_paused && !isRestSession(item));
+            const done = items.length > 0 && items.every(item => sessionIsComplete(item, completed));
+            return (
+              <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }}
+                accessibilityLabel={formatDay(key) + (done ? ', complete' : items.length ? ', scheduled' : '')}
+                onPress={() => setSelectedDay(key === todayKey ? null : key)} style={[styles.day, active && styles.active]}>
+                <Text style={[styles.initial, active && styles.onDark]}>{day.toLocaleDateString('en-US', { weekday: 'narrow' })}</Text>
+                <Text style={[styles.number, active && styles.onDark]}>{day.getDate()}</Text>
+                <View style={styles.marker}>{done ? <Feather name="check" size={13} color={active ? colors.lime : colors.success} />
+                  : items.length ? <View style={[styles.dot, active && { backgroundColor: colors.lime }]} /> : null}</View>
+              </Pressable>
+            );
+          })}
+        </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <CoachUpdateCard />
-
         {heroSession ? (
-          <Pressable onPress={() => setSelectedSession(heroSession)} style={({ pressed }) => [styles.heroCard, heroViaStrava && styles.stravaHero, heroIsRest && styles.restHero, pressed && styles.pressedCard]}>
-            <View style={styles.heroTopRow}>
-              <Text style={styles.kicker}>{heroIsRest ? 'Recovery day' : isToday ? 'Today’s workout' : formatDay(heroSession.date)}</Text>
-              <Text style={[styles.pointsPill, heroViaStrava && styles.stravaPill, heroIsRest && styles.restPill]}>{heroIsRest ? 'Recharge' : heroViaStrava ? 'Synced via Strava' : `+${heroPoints} pts`}</Text>
+          <Pressable accessibilityRole="button" onPress={() => setSelectedSession(heroSession)}
+            style={({ pressed }) => [styles.hero, pressed && { opacity: 0.93 }]}>
+            <View style={styles.row}>
+              <SportIcon light sport={normalizeSport(heroSession.sport)} />
+              <Text style={styles.sport}>{!browsing && heroSession.date !== todayKey ? formatDay(heroSession.date) + ' · ' : ''}{normalizeSport(heroSession.sport)}</Text>
+              <Text style={styles.state}>{state}</Text>
             </View>
-
-            <Text style={styles.sessionTitle} numberOfLines={2} ellipsizeMode="tail">
-              {heroIsRest ? 'Rest and recharge' : cleanTitle(heroSession.title)}
-            </Text>
-
-            <View style={styles.metaRow}>
-              {heroIsRest ? <Text style={styles.metaText}>Optional mobility</Text> : formatMinutes(heroSession.duration) ? <Text style={styles.metaText}>{formatMinutes(heroSession.duration)}</Text> : null}
-              <Text style={styles.metaText}>{heroIsRest ? 'Recovery' : normalizeSport(heroSession.sport)}</Text>
-              {!heroIsRest ? <Text style={styles.metaText}>{heroPoints} points available</Text> : null}
-            </View>
-
-            <View style={styles.goalBox}>
-              <Text style={styles.goalLabel}>{heroIsRest ? 'Recovery focus' : 'Goal'}</Text>
-              <Text style={styles.goalText} numberOfLines={3} ellipsizeMode="tail">
-                {heroIsRest ? restGoalText(heroSession) : cleanGoalText(heroSession)}
-              </Text>
-            </View>
-
-            <View style={styles.primaryButton}>
-              <Text style={styles.primaryText}>{heroIsRest ? 'Open recovery notes' : 'Open workout'}</Text>
+            <Text style={styles.workout}>{heroIsRest ? 'Rest day' : cleanTitle(heroSession.title)}</Text>
+            {duration && !heroIsRest ? <Text style={styles.duration}>{duration}</Text> : null}
+            {goal ? <Text style={styles.goal} numberOfLines={3}>{goal}</Text> : null}
+            <View style={styles.action}>
+              <Text style={styles.button}>{heroIsRest ? 'Recovery notes' : status || heroSession.training_paused ? 'View session' : 'View workout'}</Text>
+              <Feather name="arrow-up-right" size={21} color={colors.ink} />
             </View>
           </Pressable>
-        ) : (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No workout today</Text>
-            <Text style={styles.emptyText}>Enjoy the lighter day. Your next session will appear here when it’s ready.</Text>
-          </View>
-        )}
+        ) : <Text style={styles.empty}>No workout scheduled {browsing ? 'for this day' : 'today'}.</Text>}
 
-        <View style={styles.weekCard}>
-          <Text style={styles.weekKicker}>This week</Text>
-          <View style={styles.weekRow}>
-            <Text style={styles.weekPoints}>{pointStats.earned}</Text>
-            <Text style={styles.weekGoal}>/ {pointStats.available || 0} pts</Text>
+        <View style={styles.week}>
+          <View style={styles.row}>
+            <Text style={styles.label}>{dateKey(activeWeekDate) < dateKey(days[0]) ? 'Last training week' : dateKey(activeWeekDate) > dateKey(days[6]) ? 'Next training week' : 'This week'}</Text>
+            <Text style={styles.meta}>{pointStats.earned} / {pointStats.available || 0} pts</Text>
           </View>
-          <Text style={styles.weekText}>{heroIsRest ? 'Recover well today, then keep stacking points when training resumes.' : 'Bank today’s workout to move your Race Readiness.'}</Text>
+          <View style={styles.track}><View style={[styles.fill, { width: `${progress}%` }]} /></View>
         </View>
-
+        <CoachUpdateCard />
         {upcoming.length ? (
-          <View style={styles.nextSection}>
-            <Text style={styles.sectionTitle}>Coming up</Text>
-            {upcoming.map((session) => (
+          <View>
+            <Text style={styles.section}>{browsing ? 'Also on this day' : 'Coming up'}</Text>
+            {(browsing ? upcoming : upcoming.slice(0, Math.max(3, visible.length - 1))).map(session => (
               <SessionCard key={session.id} session={session} completed={completed} stravaActivities={stravaActivities} onPress={() => setSelectedSession(session)} />
             ))}
           </View>
@@ -243,41 +240,35 @@ export function TodayScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.pageX, paddingBottom: 138 },
+  content: { paddingHorizontal: spacing.pageX, paddingBottom: 40 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-  loadingText: { marginTop: 10, color: colors.muted, fontWeight: '600' },
-  header: { marginBottom: 20 },
-  brand: { color: colors.ink, fontSize: 19, fontWeight: '800', letterSpacing: -0.5 },
-  date: { marginTop: 4, color: colors.muted, fontSize: 15, fontWeight: '600' },
-  title: { marginTop: 26, color: colors.ink, fontSize: 39, lineHeight: 41, fontWeight: '800', letterSpacing: -1.6 },
-  subtitle: { marginTop: 10, color: colors.inkSoft, fontSize: 16, lineHeight: 23, fontWeight: '500' },
-  error: { marginBottom: 12, color: colors.danger, fontWeight: '700' },
-  heroCard: { backgroundColor: colors.surface, borderRadius: radius.card, borderColor: colors.border, borderWidth: 1, padding: 20, ...shadow.card },
-  stravaHero: { borderColor: '#c7d7ef', backgroundColor: '#f8fbff' },
-  restHero: { borderColor: colors.border, backgroundColor: colors.cream },
-  heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  kicker: { ...typography.kicker, color: colors.faint },
-  pointsPill: { overflow: 'hidden', backgroundColor: colors.successSoft, color: colors.success, borderRadius: radius.pill, paddingHorizontal: 11, paddingVertical: 6, fontSize: 12, fontWeight: '800' },
-  stravaPill: { backgroundColor: colors.blueSoft, color: colors.blue },
-  restPill: { backgroundColor: colors.warningSoft, color: colors.warning },
-  sessionTitle: { marginTop: 16, color: colors.ink, fontSize: 29, lineHeight: 32, fontWeight: '800', letterSpacing: -1.0 },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
-  metaText: { overflow: 'hidden', borderRadius: radius.pill, backgroundColor: colors.surfaceMuted, color: colors.inkSoft, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12, fontWeight: '700' },
-  goalBox: { marginTop: 18, borderRadius: radius.card, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.border, padding: 15 },
-  goalLabel: { ...typography.kicker, color: colors.faint },
-  goalText: { marginTop: 7, color: colors.inkSoft, fontSize: 15, lineHeight: 22, fontWeight: '500' },
-  primaryButton: { marginTop: 18, minHeight: 56, backgroundColor: colors.ink, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center' },
-  primaryText: { color: colors.surface, fontWeight: '800', fontSize: 16 },
-  pressedCard: { transform: [{ scale: 0.988 }], opacity: 0.9, backgroundColor: '#f4f4f5' },
-  emptyCard: { backgroundColor: colors.surface, borderRadius: radius.card, borderColor: colors.border, borderWidth: 1, padding: 24, ...shadow.card },
-  emptyTitle: { color: colors.ink, fontSize: 27, lineHeight: 30, fontWeight: '800', letterSpacing: -0.9 },
-  emptyText: { marginTop: 10, color: colors.muted, fontSize: 14, lineHeight: 22 },
-  weekCard: { marginTop: 14, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.card, padding: 18, ...shadow.card },
-  weekKicker: { ...typography.kicker, color: colors.faint },
-  weekRow: { marginTop: 10, flexDirection: 'row', alignItems: 'flex-end', gap: 7 },
-  weekPoints: { color: colors.ink, fontSize: 34, lineHeight: 36, fontWeight: '800', letterSpacing: -1.2 },
-  weekGoal: { color: colors.muted, fontSize: 17, lineHeight: 26, fontWeight: '700' },
-  weekText: { marginTop: 8, color: colors.inkSoft, fontSize: 13, lineHeight: 20, fontWeight: '600' },
-  nextSection: { marginTop: 28 },
-  sectionTitle: { marginBottom: 10, color: colors.ink, fontSize: 21, fontWeight: '800', letterSpacing: -0.6 },
+  loadingText: { marginTop: 12, color: colors.muted },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  brand: { color: colors.ink, fontSize: 19, fontWeight: '900', letterSpacing: -0.9 },
+  meta: { color: colors.muted, fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
+  title: { ...typography.title, color: colors.ink, marginVertical: 15, flexShrink: 1 },
+  link: { color: colors.success, fontWeight: '700' },
+  days: { flexDirection: 'row', gap: 4, marginBottom: 18 },
+  day: { flex: 1, alignItems: 'center', paddingTop: 8, paddingBottom: 4, borderRadius: 14, gap: 3 },
+  active: { backgroundColor: colors.forest },
+  initial: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  number: { color: colors.ink, fontSize: 16, fontWeight: '700' },
+  onDark: { color: colors.surface },
+  marker: { height: 13, justifyContent: 'center' },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.success },
+  error: { color: colors.danger, marginBottom: 16 },
+  hero: { backgroundColor: colors.forest, padding: 21, borderRadius: 23 },
+  sport: { ...typography.kicker, color: colors.lime, flex: 1 },
+  state: { color: colors.mist, fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  workout: { color: colors.surface, fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -1.25, marginTop: 18 },
+  duration: { color: colors.lime, fontSize: 24, fontWeight: '600', letterSpacing: -0.6, marginTop: 5 },
+  goal: { marginTop: 12, color: colors.mist, fontSize: 15, lineHeight: 21 },
+  action: { marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 50, padding: 14, backgroundColor: colors.lime, borderRadius: 14 },
+  button: { color: colors.ink, fontWeight: '700', fontSize: 16, flexShrink: 1 },
+  empty: { backgroundColor: colors.surface, borderRadius: radius.card, padding: 22, color: colors.ink, fontSize: 17 },
+  week: { paddingVertical: 22 },
+  label: { fontWeight: '700', color: colors.ink, fontSize: 16 },
+  track: { marginTop: 10, backgroundColor: colors.border, borderRadius: 4, height: 7 },
+  fill: { backgroundColor: colors.success, height: 7, borderRadius: 4 },
+  section: { color: colors.ink, fontWeight: '800', fontSize: 22, letterSpacing: -0.7, marginVertical: 10 },
 });

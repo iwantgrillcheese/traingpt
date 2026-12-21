@@ -188,36 +188,36 @@ export function SessionDetailSheet({ session, completed, open, onClose, onMarkDo
                 {duration ? <Text style={styles.badge}>{duration}</Text> : null}
                 {futureLocked ? <Text style={styles.futureBadge}>Future workout</Text> : null}
               </View>
-              <Pressable onPress={onClose} style={styles.closeButton}>
+              <Pressable accessibilityLabel="Close workout" accessibilityRole="button" onPress={onClose} style={styles.closeButton}>
                 <Text style={styles.closeText}>×</Text>
               </Pressable>
             </View>
 
             <Text style={styles.title}>{cleanTitle(session.title)}</Text>
 
-            <Animated.View style={[styles.rewardToast, { opacity: rewardOpacity, transform: [{ translateY: rewardTranslate }, { scale: rewardScale }] }]}> 
+            <Animated.View pointerEvents="none" style={[styles.rewardToast, { opacity: rewardOpacity, transform: [{ translateY: rewardTranslate }, { scale: rewardScale }] }]}> 
               <Text style={styles.rewardText}>+{points} pts banked</Text>
               <Text style={styles.rewardSubtext}>Race Readiness updated</Text>
             </Animated.View>
 
-            <Animated.View style={[styles.burstWrap, { opacity: burstOpacity, transform: [{ scale: burstScale }, { rotate: burstRotate }] }]}> 
+            <Animated.View pointerEvents="none" style={[styles.burstWrap, { opacity: burstOpacity, transform: [{ scale: burstScale }, { rotate: burstRotate }] }]}> 
               <Text style={styles.burstText}>+{points}</Text>
               <Text style={styles.burstSubtext}>POINTS</Text>
             </Animated.View>
 
-            <Animated.View style={[styles.pointsGlow, { opacity: glowOpacity }]} />
+            <Animated.View pointerEvents="none" style={[styles.pointsGlow, { opacity: glowOpacity }]} />
             <View style={[styles.pointsCard, isDone && styles.pointsCardDone]}>
               <View>
-                <Text style={styles.sectionLabel}>Training value</Text>
+                <Text style={[styles.sectionLabel, { color: '#d5f987' }]}>Training value</Text>
                 <Text style={styles.pointsTitle}>{isDone ? 'Banked' : `${points} points`}</Text>
               </View>
               <Text style={[styles.priorityBadge, priority === 'key' && styles.keyBadge]}>{isDone ? completedEarly(session, findCompletion(completed, session)) ? 'Completed early' : 'Completed' : priorityLabel(priority)}</Text>
             </View>
 
-            {futureLocked ? <Text style={styles.lockedCopy}>Completed it early? Mark it done now; your planned date stays unchanged.</Text> : null}
+            {futureLocked ? <Text style={styles.lockedCopy}>If you finish early, marking it done keeps the original date.</Text> : null}
 
             <View style={styles.overviewCard}>
-              <Text style={styles.sectionLabel}>Why this matters</Text>
+              <Text style={styles.sectionLabel}>Session focus</Text>
               <Text style={styles.body}>{summarizeDetails(session.details)}</Text>
             </View>
 
@@ -225,7 +225,7 @@ export function SessionDetailSheet({ session, completed, open, onClose, onMarkDo
               <View style={styles.detailHeader}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionLabel}>Detailed workout</Text>
-                  <Text style={styles.muted}>{structuredWorkout ? 'Ready for execution.' : 'Generate warm-up, main set, cooldown, and execution notes.'}</Text>
+                  <Text style={styles.muted}>{structuredWorkout ? 'Workout steps' : 'Generate warm-up, main set, cooldown, and execution notes.'}</Text>
                 </View>
                 <Text style={styles.plusBadge}>Plus</Text>
               </View>
@@ -278,9 +278,9 @@ const styles = StyleSheet.create({
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1 },
   badge: { overflow: 'hidden', borderRadius: 999, borderWidth: 1, borderColor: '#e4e4e7', backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 6, color: '#52525b', fontSize: 12, fontWeight: '700' },
   futureBadge: { overflow: 'hidden', borderRadius: 999, borderWidth: 1, borderColor: '#fed7aa', backgroundColor: '#fff7ed', paddingHorizontal: 10, paddingVertical: 6, color: '#9a3412', fontSize: 12, fontWeight: '900' },
-  closeButton: { width: 42, height: 42, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', alignItems: 'center', justifyContent: 'center' },
+  closeButton: { flexGrow: 0, maxWidth: 44, width: 44, height: 42, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', alignItems: 'center', justifyContent: 'center' },
   closeText: { color: '#71717a', fontSize: 26, lineHeight: 28, fontWeight: '500' },
-  title: { marginTop: 18, color: '#09090b', fontSize: 32, lineHeight: 34, fontWeight: '900', letterSpacing: -1.4 },
+  title: { marginTop: 18, color: '#093e31', fontSize: 32, lineHeight: 34, fontWeight: '900', letterSpacing: -1.4 },
   rewardToast: { position: 'absolute', top: 92, right: 18, zIndex: 12, borderRadius: 999, backgroundColor: '#dcfce7', borderWidth: 1, borderColor: '#86efac', paddingHorizontal: 14, paddingVertical: 9 },
   rewardText: { color: '#166534', fontSize: 14, fontWeight: '900' },
   rewardSubtext: { marginTop: 1, color: '#15803d', fontSize: 11, fontWeight: '800' },
@@ -288,7 +288,7 @@ const styles = StyleSheet.create({
   burstText: { color: '#052e16', fontSize: 36, lineHeight: 38, fontWeight: '900', letterSpacing: -1.4 },
   burstSubtext: { color: '#166534', fontSize: 10, fontWeight: '900', letterSpacing: 1.6 },
   pointsGlow: { position: 'absolute', top: 108, left: 0, right: 0, height: 92, borderRadius: 28, backgroundColor: '#bbf7d0' },
-  pointsCard: { marginTop: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#09090b', borderRadius: 24, padding: 16 },
+  pointsCard: { marginTop: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#093e31', borderRadius: 24, padding: 16 },
   pointsCardDone: { backgroundColor: '#14532d' },
   pointsTitle: { marginTop: 6, color: '#fff', fontSize: 28, lineHeight: 30, fontWeight: '900', letterSpacing: -1.1 },
   priorityBadge: { overflow: 'hidden', borderRadius: 999, backgroundColor: '#fff', color: '#3f3f46', paddingHorizontal: 11, paddingVertical: 7, fontSize: 12, fontWeight: '900' },
@@ -297,21 +297,22 @@ const styles = StyleSheet.create({
   overviewCard: { marginTop: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', borderRadius: 24, padding: 16 },
   detailCard: { marginTop: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', borderRadius: 24, padding: 16 },
   detailHeader: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  sectionLabel: { color: '#a1a1aa', fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.4 },
+  sectionLabel: { color: '#566c63', fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.4 },
   body: { marginTop: 8, color: '#3f3f46', fontSize: 14, lineHeight: 22 },
   muted: { marginTop: 6, color: '#71717a', fontSize: 13, lineHeight: 20 },
   error: { marginTop: 10, color: '#be123c', fontSize: 13, fontWeight: '700' },
   plusError: { marginTop: 10, color: '#854d0e', fontSize: 13, fontWeight: '700' },
-  plusBadge: { overflow: 'hidden', borderRadius: 999, backgroundColor: '#09090b', color: '#fff', paddingHorizontal: 10, paddingVertical: 5, fontSize: 11, fontWeight: '900' },
-  generateButton: { marginTop: 12, minHeight: 48, borderRadius: 16, backgroundColor: '#09090b', alignItems: 'center', justifyContent: 'center' },
+  plusBadge: { overflow: 'hidden', borderRadius: 999, backgroundColor: '#093e31', color: '#fff', paddingHorizontal: 10, paddingVertical: 5, fontSize: 11, fontWeight: '900' },
+  generateButton: { marginTop: 12, minHeight: 48, borderRadius: 16, backgroundColor: '#093e31', alignItems: 'center', justifyContent: 'center' },
   generateText: { color: '#fff', fontWeight: '900', fontSize: 14 },
   disabledButton: { opacity: 0.6 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   animatedAction: { flex: 1 },
-  primaryButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#09090b', alignItems: 'center', justifyContent: 'center' },
+  primaryButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#093e31', alignItems: 'center', justifyContent: 'center' },
   lockedButton: { backgroundColor: '#a1a1aa' },
   doneButton: { backgroundColor: '#166534' },
   primaryText: { color: '#fff', fontWeight: '900', fontSize: 15, textAlign: 'center' },
   secondaryButton: { flex: 1, minHeight: 54, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: '#3f3f46', fontWeight: '900', fontSize: 15 },
 });
+

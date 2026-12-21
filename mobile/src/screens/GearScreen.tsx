@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -46,6 +47,7 @@ function getQueryParam(url: string, key: string) {
 }
 
 export function GearScreen() {
+  const insets = useSafeAreaInsets();
   const { user, signOut } = useAuth();
   const [resettingPlan, setResettingPlan] = useState(false);
   const [resettingAllData, setResettingAllData] = useState(false);
@@ -268,13 +270,11 @@ export function GearScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 18 }]}
       showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
     >
-      <Text style={styles.kicker}>Settings</Text>
-      <Text style={styles.title}>Account and connections.</Text>
-      <Text style={styles.subtitle}>Manage sign-in, connected training data, and plan controls.</Text>
+      <Text style={styles.title}>Settings</Text>
 
       <View style={styles.profileCard}>
         <View style={styles.avatar}>
@@ -299,7 +299,7 @@ export function GearScreen() {
           <View style={styles.loadingRow}><ActivityIndicator /><Text style={styles.loadingCopy}>Checking Strava…</Text></View>
         ) : (
           <>
-            <Text style={styles.sectionText}>{stravaReady ? `${strava.activityCount} activities synced. ${formatLatestActivity(strava.latestActivityDate)}.` : 'Connect Strava to import completed activities and match them to your training plan.'}</Text>
+            <Text style={styles.sectionText}>{stravaReady ? `${strava.activityCount} ${strava.activityCount === 1 ? 'activity' : 'activities'} synced.${strava.latestActivityDate ? ' ' + formatLatestActivity(strava.latestActivityDate) + '.' : ''}` : 'Connect Strava to import completed activities and match them to your training plan.'}</Text>
             <View style={styles.stravaStatsRow}>
               <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.activityCount}</Text><Text style={styles.stravaStatLabel}>Activities</Text></View>
               <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.totalHours}</Text><Text style={styles.stravaStatLabel}>Hours</Text></View>
@@ -356,9 +356,9 @@ export function GearScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.pageX, paddingTop: 64, paddingBottom: 132 },
+  content: { padding: spacing.pageX, paddingBottom: 40 },
   kicker: { color: colors.faint, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.8 },
-  title: { marginTop: 12, color: colors.ink, fontSize: 40, lineHeight: 41, fontWeight: '900', letterSpacing: -2 },
+  title: { color: colors.ink, fontSize: 36, lineHeight: 42, fontWeight: '800', letterSpacing: -1.5 },
   subtitle: { marginTop: 14, color: colors.inkSoft, fontSize: 16, lineHeight: 25, fontWeight: '500' },
   profileCard: { marginTop: 28, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.ink, borderRadius: radius.xl, padding: 18, ...shadow.hero },
   avatar: { width: 58, height: 58, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
