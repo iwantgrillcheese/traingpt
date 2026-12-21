@@ -43,6 +43,7 @@ export function isSameLocalDay(a: Date, b: Date) {
 }
 
 export function getCompletionStatus(session: SessionRow, completed: CompletedSessionRow[]) {
+  if (session.stravaActivity) return "done";
   const match = findCompletion(completed, session);
   if (!match || match.status === 'planned') return null;
   return match.status === 'skipped' ? 'skipped' : 'done';
@@ -90,3 +91,4 @@ export function currentWeekStats(sessions: SessionRow[], completed: CompletedSes
     adherence: weekSessions.length ? Math.round((done / weekSessions.length) * 100) : 0,
   };
 }
+

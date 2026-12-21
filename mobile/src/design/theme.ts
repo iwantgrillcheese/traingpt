@@ -1,23 +1,21 @@
 export const colors = {
-  background: '#fbfaf8',
+  background: '#fbfbfa',
   surface: '#ffffff',
   surfaceMuted: '#f4f1ec',
-  ink: '#09090b',
+  ink: '#101114',
   inkSoft: '#3f3f46',
   muted: '#71717a',
   faint: '#a1a1aa',
-  border: '#e7e3dc',
+  border: '#e7e5df',
   borderStrong: '#d6d3cd',
-  brand: '#09090b',
+  brand: '#101114',
   brandSoft: '#efeae2',
   cream: '#fffaf2',
   topography: '#d8bda0',
 
-  // Core semantic palette. Keep greens intentionally narrow so readiness,
-  // points, and completion states feel like one premium system.
-  success: '#1f6b4f',
-  successSoft: '#eaf4ef',
-  successMuted: '#f4faf6',
+  success: '#5947d0',
+  successSoft: '#f1efff',
+  successMuted: '#f7f6ff',
 
   danger: '#be123c',
   dangerSoft: '#fff1f2',
@@ -109,3 +107,4 @@ export const sportColors = {
   Rest: '#a1a1aa',
   Session: colors.ink,
 } as const;
+

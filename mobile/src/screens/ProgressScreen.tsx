@@ -1,15 +1,13 @@
-import { dateIsPaused, type TrainingPause } from '../utils/trainingPause';
-import { completionMatches, sessionIsComplete } from '../utils/sessionCompletion';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuth } from '../auth/AuthProvider';
-import { supabase } from '../lib/supabase';
-import { colors, radius, shadow, spacing, typography } from '../design/theme';
-import type { CompletedSessionRow, SessionRow } from '../types';
-import { currentWeekStats, formatMinutes, normalizeSport } from '../utils/training';
-import { SessionDetailSheet } from '../components/SessionDetailSheet';
+import { useMemo, useState } from 'react';
+import { Text, View, Pressable } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
+import { useTraining } from '../lib/useTraining';
+import { Page } from '../components/TrainingPage';
+import { ui, Gradient, Track, C } from '../components/TrainingUI';
+import { Switch, Volume } from '../components/Volume';
+import { WorkoutRow } from './ScheduleScreen';
+import { sessionIsComplete } from '../utils/sessionCompletion';
+import { currentWeekStats, getCompletionStatus, normalizeSport } from '../utils/training';
 import {
   getActiveWeekReferenceDate,
   getEarnedPoints,
@@ -44,25 +42,11 @@ function startOfWeek(date: Date) {
   return next;
 }
 
-function formatSessionDate(value?: string | null) {
-  if (!value) return 'Planned';
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return 'Planned';
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(date);
-}
-
 function formatCountdown(value?: Date | null) {
   if (!value) return 'Resets soon';
   const diffMs = value.getTime() - new Date().getTime();
   const days = Math.max(0, Math.ceil(diffMs / 86400000));
   return days <= 1 ? 'Resets tomorrow' : `Resets in ${days} days`;
-}
-
-function cleanTitle(value?: string | null) {
-  return String(value ?? 'Training Session')
-    .replace(/^[^A-Za-z0-9]+/, '')
-    .replace(/^(swim|bike|run|brick|strength|rest)\s*:?\s*/i, '')
-    .trim() || 'Training Session';
 }
 
 function scoreLabel(score: number, hasTrainingData: boolean) {
@@ -81,79 +65,42 @@ function headline(score: number, hasTrainingData: boolean) {
   return 'Keep stacking the work';
 }
 
-function isFutureSession(date?: string | null) {
-  if (!date) return false;
-  return new Date(`${date}T00:00:00`) > startOfToday();
-}
-
 export function ProgressScreen() {
-  const { user } = useAuth();
-  const insets = useSafeAreaInsets();
-  const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [completed, setCompleted] = useState<CompletedSessionRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [selectedSession, setSelectedSession] = useState<SessionRow | null>(null);
-
-  const load = useCallback(async () => {
-    if (!user?.id) return;
-    const [{ data: sessionRows }, { data: completedRows }] = await Promise.all([
-      supabase.from('sessions').select('id,user_id,plan_id,date,sport,title,duration,details,structured_workout').eq('user_id', user.id).order('date', { ascending: true }).limit(700),
-      supabase.from('completed_sessions').select('id,user_id,date,session_title,status,session_id,completed_at').eq('user_id', user.id),
-    ]);
-    const { data: pauses, error: pauseError } = await supabase.from('training_pauses').select('*').eq('user_id', user.id);
-    if (pauseError) { setLoading(false); return; }
-    setSessions(((sessionRows ?? []) as SessionRow[]).map(session => ({ ...session, training_paused: dateIsPaused(session.date, ((pauses ?? []) as TrainingPause[]).filter(pause => pause.plan_id === session.plan_id)) })));
-    setCompleted((completedRows ?? []) as CompletedSessionRow[]);
-    setLoading(false);
-  }, [user?.id]);
-
-  useEffect(() => { load(); }, [load]);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  };
-
-  const updateSessionLocally = (updated: SessionRow) => {
-    setSessions((prev) => prev.map((session) => (session.id === updated.id ? { ...session, ...updated } : session)));
-    setSelectedSession((prev) => (prev?.id === updated.id ? { ...prev, ...updated } : prev));
-  };
-
-  const markDoneFor = async (session: SessionRow) => {
-    if (!user?.id || !session.title) return;
-    const existing = completed.filter((row) => !completionMatches(row, session));
-    setCompleted([...existing, { user_id: user.id, session_id: session.id, completed_at: new Date().toISOString(), date: session.date, session_title: String(session.title), status: 'done' }]);
-    const { error } = await supabase.rpc('set_session_completion', { p_session_id: session.id, p_status: 'done', p_undo: false });
-    if (error) { await load(); throw new Error(error.message); }
-  };
-
-  const skipSession = async (session: SessionRow) => {
-    if (!user?.id || !session.title) return;
-    const existing = completed.filter((row) => !completionMatches(row, session));
-    setCompleted([...existing, { user_id: user.id, session_id: session.id, completed_at: null, date: session.date, session_title: String(session.title), status: 'skipped' }]);
-    const { error } = await supabase.rpc('set_session_completion', { p_session_id: session.id, p_status: 'skipped', p_undo: false });
-    if (error) { await load(); }
-  };
-
+  const m = useTraining(),
+    [tab, switchTo] = useState(0);
+  const { completed } = m;
+  const sessions = useMemo(
+    () => m.sessions.filter((s) => !s.training_paused && (!m.plan || !s.plan_id || s.plan_id === m.plan.id)),
+    [m.sessions, m.plan],
+  );
   const stats = useMemo(() => currentWeekStats(sessions, completed), [sessions, completed]);
 
   const readiness = useMemo(() => {
     const today = startOfToday();
-    const doneKeys = new Set(completed.filter((row) => row.status === 'done').map((row) => sessionCompletionKey(row.date, row.session_title)));
-    const plannedToDate = sessions.filter((session) => !session.training_paused && new Date(`${session.date}T00:00:00`) <= today);
+    const doneKeys = new Set(
+      completed
+        .filter((row) => row.status === 'done')
+        .map((row) => sessionCompletionKey(row.date, row.session_title)),
+    );
+    const plannedToDate = sessions.filter(
+      (session) => !session.training_paused && new Date(`${session.date}T00:00:00`) <= today,
+    );
     const doneToDate = plannedToDate.filter((session) => sessionIsComplete(session, completed));
     const hasTrainingData = plannedToDate.length > 0 || sessions.length > 0;
-    const planAdherence = plannedToDate.length ? Math.round((doneToDate.length / plannedToDate.length) * 100) : 0;
+    const planAdherence = plannedToDate.length
+      ? Math.round((doneToDate.length / plannedToDate.length) * 100)
+      : 0;
     const weeklyAdherence = stats.planned ? stats.adherence : planAdherence;
     const activeReferenceDate = getActiveWeekReferenceDate(sessions, completed, today);
     const weeklyPoints = getWeeklyPointStats(sessions, completed, activeReferenceDate);
     const pointsToDateEarned = getEarnedPoints(plannedToDate, completed);
     const pointsToDateAvailable = getTotalAvailablePoints(plannedToDate);
-    const pointsToDateScore = pointsToDateAvailable ? Math.round((pointsToDateEarned / pointsToDateAvailable) * 100) : 0;
-    const weeklyPointsScore = weeklyPoints.available ? Math.round((weeklyPoints.earned / weeklyPoints.available) * 100) : 0;
+    const pointsToDateScore = pointsToDateAvailable
+      ? Math.round((pointsToDateEarned / pointsToDateAvailable) * 100)
+      : 0;
+    const weeklyPointsScore = weeklyPoints.available
+      ? Math.round((weeklyPoints.earned / weeklyPoints.available) * 100)
+      : 0;
 
     let currentSessionStreak = 0;
     for (let i = plannedToDate.length - 1; i >= 0; i -= 1) {
@@ -178,11 +125,30 @@ export function ProgressScreen() {
     }
 
     const streakBonus = clamp(currentSessionStreak * 2 + weeklyAdherenceStreak * 4, 0, 12);
-    const score = hasTrainingData ? clamp(Math.round(pointsToDateScore * 0.34 + weeklyPointsScore * 0.42 + planAdherence * 0.12 + weeklyAdherence * 0.06 + streakBonus), 1, 99) : 0;
-    const weeklyPercent = weeklyPoints.available ? clamp(Math.round((weeklyPoints.earned / weeklyPoints.available) * 100), 0, 100) : 0;
-    const nextBest = weeklyPoints.sessions
-      .filter((session) => !sessionIsComplete(session, completed))
-      .sort((a, b) => getSessionPoints(b) - getSessionPoints(a))[0] ?? null;
+    const score = hasTrainingData
+      ? clamp(
+          Math.round(
+            pointsToDateScore * 0.34 +
+              weeklyPointsScore * 0.42 +
+              planAdherence * 0.12 +
+              weeklyAdherence * 0.06 +
+              streakBonus,
+          ),
+          1,
+          99,
+        )
+      : 0;
+    const weeklyPercent = weeklyPoints.available
+      ? clamp(Math.round((weeklyPoints.earned / weeklyPoints.available) * 100), 0, 100)
+      : 0;
+    const nextBest =
+      weeklyPoints.sessions
+        .filter(
+          (s) =>
+            s.date >= m.today && normalizeSport(s.sport) !== 'Rest' && !getCompletionStatus(s, completed),
+        )
+        .filter((session) => !sessionIsComplete(session, completed))
+        .sort((a, b) => getSessionPoints(b) - getSessionPoints(a))[0] ?? null;
 
     return {
       score,
@@ -201,143 +167,74 @@ export function ProgressScreen() {
       nextBest,
       hasTrainingData,
     };
-  }, [completed, sessions, stats.adherence, stats.planned]);
+  }, [completed, sessions, stats.adherence, stats.planned, m.today]);
 
-  if (loading) return <View style={styles.center}><ActivityIndicator /></View>;
-
+  const r = readiness;
   return (
-    <>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 22 }]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
-      >
-        <View style={styles.heroCard}>
-          <Text style={styles.kicker}>Race readiness</Text>
-          <View style={styles.scoreLine}>
-            <Text style={styles.scoreValue}>{readiness.hasTrainingData ? readiness.score : '—'}</Text>
-            <Text style={styles.scoreMax}>/100</Text>
-          </View>
-          <Text style={styles.title}>{readiness.headline}</Text>
-          <Text style={styles.subtitle}>Target <Text style={styles.bold}>80+</Text> by race week. Readiness moves when you complete the right sessions consistently.</Text>
-          <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${clamp(readiness.score, 3, 100)}%` }]} /></View>
-          <Text style={styles.targetCopy}>{readiness.label} · {readiness.pointsToGo} pts left this week</Text>
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.kicker}>This week</Text>
-            <Text style={styles.resetText}>{readiness.weekResetText}</Text>
-          </View>
-          <View style={styles.weekPointsLine}>
-            <Text style={styles.weekPoints}>{readiness.pointsThisWeek}</Text>
-            <Text style={styles.weekGoal}>/ {readiness.pointsAvailableThisWeek || 0} pts</Text>
-          </View>
-          <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${readiness.weeklyPercent || 3}%` }]} /></View>
-          <Text style={styles.cardCopy}>Your weekly score rewards planned work completed, not arbitrary points.</Text>
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.kicker}>Mission plan</Text>
-            <Text style={styles.linkText}>Tap a session</Text>
-          </View>
-          {readiness.weekSessions.length ? readiness.weekSessions.map((session, index) => {
-            const done = sessionIsComplete(session, completed);
-            const points = getSessionPoints(session);
-            return (
-              <Pressable key={session.id} onPress={() => setSelectedSession(session)} style={({ pressed }) => [styles.sessionRow, index !== readiness.weekSessions.length - 1 && styles.sessionDivider, pressed && styles.pressed]}>
-                <View style={[styles.statusDot, done ? styles.statusDotDone : styles.statusDotEmpty]}><Text style={styles.statusDotText}>{done ? '✓' : ''}</Text></View>
-                <View style={styles.sessionCopy}>
-                  <Text style={styles.sessionTitle} numberOfLines={1} ellipsizeMode="tail">{cleanTitle(session.title)}</Text>
-                  <Text style={styles.sessionMeta}>{formatSessionDate(session.date)} · {formatMinutes(session.duration) ?? 'Planned'} · {normalizeSport(session.sport)}</Text>
-                </View>
-                <Text style={done ? styles.sessionPointsDone : styles.sessionPoints}>+{points}</Text>
-                <Text style={styles.smallChevron}>›</Text>
-              </Pressable>
-            );
-          }) : (
-            <View style={styles.emptyState}><Text style={styles.emptyTitle}>No sessions this week yet</Text><Text style={styles.emptyText}>Create a plan and your weekly point target will appear here.</Text></View>
-          )}
-        </View>
-
-        {readiness.nextBest ? (
-          <Pressable onPress={() => setSelectedSession(readiness.nextBest)} style={({ pressed }) => [styles.nextCard, pressed && styles.pressed]}>
-            <Text style={styles.kicker}>Next best workout</Text>
-            <Text style={styles.nextTitle} numberOfLines={2} ellipsizeMode="tail">{cleanTitle(readiness.nextBest.title)}</Text>
-            <View style={styles.nextMetaRow}>
-              <Text style={styles.sessionMeta}>{formatMinutes(readiness.nextBest.duration) ?? 'Planned'} · highest-value remaining session</Text>
-              <Text style={styles.nextPoints}>+{getSessionPoints(readiness.nextBest)} pts</Text>
+    <Page model={m}>
+      <Text style={ui.head}>{tab ? 'Volume' : 'Readiness'}</Text>
+      <Switch labels={['Readiness', 'Volume']} index={tab} pick={switchTo} />
+      {tab ? (
+        <Volume log={m.log} today={m.today} />
+      ) : (
+        <>
+          <Gradient>
+            <View style={ui.row}>
+              <View style={{ height: 118, width: 118, alignItems: 'center', justifyContent: 'center' }}>
+                <Svg width={118} height={118} style={{ position: 'absolute' }}>
+                  <Circle cx={59} cy={59} r={51} stroke="#ffffff22" strokeWidth={8} fill="none" />
+                  <Circle
+                    cx={59}
+                    cy={59}
+                    r={51}
+                    stroke="#ab9aff"
+                    strokeWidth={8}
+                    fill="none"
+                    strokeDasharray={[320.44, 320.44]}
+                    strokeDashoffset={320.44 * (1 - r.score / 100)}
+                    strokeLinecap="round"
+                    rotation={-90}
+                    origin="59,59"
+                  />
+                </Svg>
+                <Text style={[ui.head, ui.white]}>{r.hasTrainingData ? r.score : '—'}</Text>
+                <Text style={ui.hint}>of 100</Text>
+              </View>
+              <View style={{ flex: 1, gap: 7 }}>
+                <Text style={[ui.title, ui.white]}>{r.label}</Text>
+                <Text style={ui.hint}>Based on workout points, consistency and plan completion.</Text>
+              </View>
             </View>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.card}>
-          <Text style={styles.kicker}>How readiness moves</Text>
-          <Text style={styles.explainText}>This version weights weekly points, plan-to-date adherence, key session completion, and streak consistency. Strava performance trends can make it smarter next.</Text>
-          <View style={styles.metricGrid}>
-            <View style={styles.metricItem}><Text style={styles.metricValue}>{readiness.currentSessionStreak}</Text><Text style={styles.metricTitle}>Streak</Text></View>
-            <View style={styles.metricDivider} />
-            <View style={styles.metricItem}><Text style={styles.metricValue}>{readiness.weeklyAdherence}%</Text><Text style={styles.metricTitle}>Adherence</Text></View>
-            <View style={styles.metricDivider} />
-            <View style={styles.metricItem}><Text style={styles.metricValue}>+{readiness.streakBonus}</Text><Text style={styles.metricTitle}>Boost</Text></View>
+            <View style={ui.spread}>
+              <Text style={ui.hint}>Training week</Text>
+              <Text style={[ui.label, ui.white]}>
+                {r.pointsThisWeek} / {r.pointsAvailableThisWeek} pts
+              </Text>
+            </View>
+            <Track ratio={r.weeklyPercent / 100} />
+          </Gradient>
+          <View style={ui.row}>
+            {['Adherence', 'Streak'].map((s, i) => (
+              <View style={[ui.box, { flex: 1 }]} key={s}>
+                <Text style={ui.meta}>{s}</Text>
+                <Text style={ui.num}>
+                  {i ? r.currentSessionStreak + ' sessions' : r.weeklyAdherence + '%'}
+                </Text>
+              </View>
+            ))}
           </View>
-        </View>
-      </ScrollView>
-
-      <SessionDetailSheet session={selectedSession} completed={completed} open={Boolean(selectedSession)} onClose={() => setSelectedSession(null)} onMarkDone={markDoneFor} onSkip={skipSession} onSessionUpdated={updateSessionLocally} />
-    </>
+          {r.nextBest ? (
+            <View>
+              <Text style={ui.title}>Next priority</Text>
+              <WorkoutRow x={r.nextBest} m={m} />
+            </View>
+          ) : null}
+          <Pressable style={[ui.box, ui.spread]} onPress={() => switchTo(1)}>
+            <Text style={ui.label}>Training volume</Text>
+            <Text style={ui.tag}>View trends →</Text>
+          </Pressable>
+        </>
+      )}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.pageX, paddingBottom: spacing.pageBottom },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-  kicker: { ...typography.kicker, color: colors.faint },
-  heroCard: { backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 20, ...shadow.card },
-  scoreLine: { marginTop: 14, flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
-  scoreValue: { color: colors.ink, fontSize: 68, lineHeight: 70, fontWeight: '800', letterSpacing: -3.2 },
-  scoreMax: { color: colors.muted, fontSize: 18, lineHeight: 36, fontWeight: '700' },
-  title: { marginTop: 10, color: colors.ink, fontSize: 25, lineHeight: 29, fontWeight: '800', letterSpacing: -0.9 },
-  subtitle: { marginTop: 8, color: colors.inkSoft, fontSize: 14, lineHeight: 21, fontWeight: '500' },
-  bold: { color: colors.ink, fontWeight: '800' },
-  progressTrack: { marginTop: 18, height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceMuted, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: radius.pill, backgroundColor: colors.success },
-  targetCopy: { marginTop: 9, color: colors.muted, fontSize: 13, fontWeight: '600', lineHeight: 19 },
-  card: { marginTop: 14, backgroundColor: colors.surface, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 16, ...shadow.card },
-  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 12 },
-  resetText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
-  weekPointsLine: { marginTop: 8, flexDirection: 'row', alignItems: 'flex-end', gap: 7 },
-  weekPoints: { color: colors.ink, fontSize: 34, lineHeight: 36, fontWeight: '800', letterSpacing: -1.2 },
-  weekGoal: { color: colors.muted, fontSize: 17, lineHeight: 26, fontWeight: '700' },
-  cardCopy: { marginTop: 9, color: colors.inkSoft, fontSize: 13, lineHeight: 20, fontWeight: '500' },
-  linkText: { color: colors.success, fontSize: 13, fontWeight: '700' },
-  sessionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13 },
-  sessionDivider: { borderBottomWidth: 1, borderBottomColor: colors.border },
-  statusDot: { width: 23, height: 23, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.3 },
-  statusDotDone: { borderColor: colors.success, backgroundColor: colors.success },
-  statusDotEmpty: { borderColor: colors.borderStrong, backgroundColor: colors.surface },
-  statusDotText: { color: colors.surface, fontSize: 12, fontWeight: '800' },
-  sessionCopy: { flex: 1, minWidth: 0 },
-  sessionTitle: { color: colors.ink, fontSize: 16, fontWeight: '800', letterSpacing: -0.25 },
-  sessionMeta: { marginTop: 3, color: colors.muted, fontSize: 12, fontWeight: '500' },
-  sessionPoints: { color: colors.muted, fontSize: 13, fontWeight: '700' },
-  sessionPointsDone: { overflow: 'hidden', borderRadius: radius.pill, backgroundColor: colors.successSoft, color: colors.success, paddingHorizontal: 8, paddingVertical: 5, fontSize: 12, fontWeight: '700' },
-  smallChevron: { color: colors.faint, fontSize: 20, fontWeight: '600' },
-  emptyState: { paddingVertical: 20 },
-  emptyTitle: { color: colors.ink, fontSize: 18, fontWeight: '800' },
-  emptyText: { marginTop: 6, color: colors.muted, fontSize: 14, lineHeight: 21 },
-  nextCard: { marginTop: 14, backgroundColor: colors.cream, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: 16, ...shadow.card },
-  nextTitle: { marginTop: 9, color: colors.ink, fontSize: 20, lineHeight: 24, fontWeight: '800', letterSpacing: -0.6 },
-  nextMetaRow: { marginTop: 8, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
-  nextPoints: { color: colors.success, fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
-  explainText: { marginTop: 8, color: colors.inkSoft, fontSize: 13, lineHeight: 20, fontWeight: '500' },
-  metricGrid: { marginTop: 14, flexDirection: 'row', alignItems: 'stretch' },
-  metricItem: { flex: 1, alignItems: 'center' },
-  metricDivider: { width: 1, backgroundColor: colors.border, marginHorizontal: 8 },
-  metricValue: { color: colors.ink, fontSize: 22, fontWeight: '800', letterSpacing: -0.6 },
-  metricTitle: { marginTop: 5, color: colors.muted, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, textAlign: 'center' },
-  pressed: { opacity: 0.72 },
-});

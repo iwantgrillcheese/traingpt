@@ -1,3 +1,5 @@
+import {ActivityReview} from './ActivityReview'
+import {Panel,ui} from './TrainingUI'
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import type { CompletedSessionRow, SessionRow } from '../types';
@@ -155,11 +157,11 @@ export function SessionDetailSheet({ session, completed, open, onClose, onMarkDo
       if (!response.ok || !payload?.structured_workout) {
         if (payload?.code === 'PLUS_REQUIRED') {
           setPlusRequired(true);
-          setError('Detailed workouts are included with TrainGPT Plus. We should hide or properly launch this before public release.');
+          setError('Detailed workouts are included with TrainGPT Plus.');
           return;
         }
 
-        setError(payload?.error || 'Detailed workout generation is not fully wired on iOS yet. We should either fix the endpoint or hide this before launch.');
+        setError(payload?.error || 'Could not generate details. Please try again.');
         return;
       }
 
@@ -168,12 +170,18 @@ export function SessionDetailSheet({ session, completed, open, onClose, onMarkDo
       onSessionUpdated?.({ ...session, structured_workout: nextWorkout });
     } catch (err) {
       console.error('[SessionDetailSheet] generate details failed', err);
-      setError('Could not reach TrainGPT. This likely needs the same mobile API auth fix as plan generation.');
+      setError('Could not reach TrainGPT. Please try again.');
     } finally {
       setGenerating(false);
     }
   };
 
+  if (session.stravaActivity) return open ? <Panel title={formatDay(session.date)} close={onClose}>
+  <ActivityReview activity={session.stravaActivity} session={session}/>
+  <Text style={ui.title}>Original workout · {formatMinutes(session.duration)}</Text>
+  {session.details?<Text style={ui.meta}>{session.details}</Text>:null}
+  {structuredWorkout?<Text style={ui.meta}>{structuredWorkout}</Text>:null}
+  </Panel> : null
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -244,16 +252,16 @@ export function SessionDetailSheet({ session, completed, open, onClose, onMarkDo
               )}
             </View>
 
-            <View style={styles.actions}>
+            {session.training_paused?<Text>Training paused</Text>:<View style={styles.actions}>
               <Animated.View style={[styles.animatedAction, { transform: [{ scale: buttonScale }] }]}> 
                 <Pressable onPress={handleMarkDone} disabled={Boolean(session.strava_id) || markingDone} style={[styles.primaryButton, isDone && styles.doneButton]}>
                   <Text style={styles.primaryText}>{markingDone ? 'Saving...' : session.strava_id ? '✓ Synced' : isDone ? 'Undo done' : `Mark done · +${points} pts`}</Text>
                 </Pressable>
               </Animated.View>
-              <Pressable onPress={() => onSkip?.(session)} disabled={isDone} style={[styles.secondaryButton, isDone && styles.disabledButton]}>
+              <Pressable onPress={() => onSkip?.(session)} disabled={isDone || !!session.strava_id} style={[styles.secondaryButton, isDone && styles.disabledButton]}>
                 <Text style={styles.secondaryText}>{status === 'skipped' ? 'Skipped' : 'Skip'}</Text>
               </Pressable>
-            </View>
+            </View>}
           </ScrollView>
         </View>
       </View>
@@ -315,3 +323,4 @@ const styles = StyleSheet.create({
   secondaryButton: { flex: 1, minHeight: 54, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e4e4e7', alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: '#3f3f46', fontWeight: '900', fontSize: 15 },
 });
+

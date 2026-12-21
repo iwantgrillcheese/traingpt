@@ -1,4 +1,5 @@
 export type SessionRow = {
+  stravaActivity?: StravaActivityRow;
   training_paused?: boolean;
   id: string;
   user_id?: string;
@@ -23,6 +24,13 @@ export type CompletedSessionRow = {
 };
 
 export type StravaActivityRow = {
+  average_heartrate?: number | null;
+  max_heartrate?: number | null;
+  average_watts?: number | null;
+  weighted_average_watts?: number | null;
+  total_elevation_gain?: number | null;
+  trainer?: boolean | null;
+  manual?: boolean | null;
   id?: string;
   user_id?: string;
   strava_id?: number | string | null;
@@ -44,8 +52,7 @@ export type PlanRow = {
 
 export type RootTabParamList = {
   Today: undefined;
-  Schedule: undefined;
-  Coach: undefined;
+  Schedule: { date: string; stamp: number } | undefined;
   Fitness: undefined;
   Settings: undefined;
 };

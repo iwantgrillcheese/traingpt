@@ -34,7 +34,7 @@ function AppContent() {
 
   if (loading) return <LoadingScreen />;
 
-  return user ? <AuthedExperience /> : <LoginScreen />;
+  return user ? <AuthedExperience key={user.id} /> : <LoginScreen />;
 }
 
 export default function RootApp() {
@@ -70,3 +70,4 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 });
+

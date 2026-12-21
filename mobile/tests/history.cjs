@@ -1,0 +1,44 @@
+// Run from mobile with node --test tests/history.cjs
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const ts=require('typescript')
+const fs=require('node:fs')
+require.extensions['.ts']=(mod,file)=>mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,file)
+const {matchSessions,trainingLog,shift,period,monday,measure,sum}=require('../src/utils/history.ts')
+const {decodeRouteCoordinates}=require('../src/utils/route.ts')
+const x={id:'1',sport:'Run',date:'2026-12-20',duration:45}
+const a={strava_id:10,start_date_local:x.date+'T22:00:00',start_date:'2026-12-21T06:00:00Z',sport_type:'TrailRun',moving_time:2640,distance:8046.72}
+test('deduplicates imports and picks the closest same-day workout once',()=>{
+const {sessions,unmatched}=matchSessions([{...x,id:'2',duration:60},x],[],[a,{...a}])
+assert.equal(sessions[0].stravaActivity,undefined)
+const log=trainingLog(sessions,[],unmatched)
+assert.equal(log.length,1)
+assert.equal(log[0].date,x.date)
+assert.equal(measure(log,1),'5.0 mi')
+})
+test('explicit match wins even across days, manual completion adds no extra volume',()=>{
+const {sessions,unmatched}=matchSessions([x,{...x,id:'2',date:'2026-12-21',strava_id:'10'}],[],[a])
+assert.equal(sessions[1].stravaActivity,a)
+assert.equal(sum(trainingLog(sessions,[{session_id:'2',status:'done'}],unmatched)),2640)
+})
+test('skipped, paused, too short and wrong sport stay unmatched',()=>{
+for(const [s,d] of [[x,[{session_id:'1',status:'skipped'}]],[{...x,training_paused:true},[]],[{...x,duration:150},[]],[{...x,sport:'Bike'},[]]])assert.equal(matchSessions([s],d,[a]).unmatched.length,1)
+})
+test('manual completion estimates time only',()=>{
+const rows=trainingLog([x],[{session_id:x.id,status:'done'}],[])
+assert.equal(measure(rows,1),'—')
+assert.equal(sum(rows),2700)
+})
+test('periods have no gaps across DST, leap day and month ends',()=>{
+for(const day of ['2024-02-29','2026-03-08','2026-11-01','2026-12-30'])for(let r=0;r<4;r++){
+const cuts=period(day,r,0)
+assert.equal(cuts.at(-1),shift(day,1))
+assert.equal(cuts[0],period(day,r,1).at(-1))
+assert.equal(cuts.length,[8,5,13,13][r])
+}
+assert.equal(monday(x.date),'2026-12-14')
+})
+test('GPS coordinates, missing, truncated and stationary routes',()=>{
+assert.deepEqual(decodeRouteCoordinates('_p~iF~ps|U_ulLnnqC'),[[38.5,-120.2],[40.7,-120.95]])
+for(const s of ['','_p~i','????'])assert.equal(decodeRouteCoordinates(s),null)
+})
