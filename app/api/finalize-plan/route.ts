@@ -1,3 +1,4 @@
+import { detailTriathlon } from '@/utils/timedWorkout';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
 import { AthleteContextConflict, assertAthleteContextHonored } from "@/utils/scheduleAthleteContext";
 import { normalizeSecondaryEvent, integrateSecondaryEvent } from '@/utils/secondaryEvent';
@@ -374,7 +375,7 @@ export async function POST(req: Request) {
     });
 
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = body.useStravaHistory === false ? {data: [], error:null} : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -449,21 +450,20 @@ export async function POST(req: Request) {
     });
 
     let generatedWeeksRaw: WeekJson[];
-    let scaffoldFirst = false;
+    const enrichmentPending = normalizedPlanType !== "triathlon";
 
     if (normalizedPlanType === "triathlon") {
       const { buildTriathlonWeekScaffold } = await import("@/utils/buildTriathlonScaffold");
       const scaffoldWeeks = weekMeta.map((meta, index) => buildTriathlonWeekScaffold({ userParams, weekMeta: meta, index, totalWeeks: primaryWeeks }));
       if (scaffoldWeeks.every((week): week is WeekJson => !!week)) {
         generatedWeeksRaw = scaffoldWeeks;
-        scaffoldFirst = true;
+        // Final triathlon slots are detailed synchronously after all schedule repairs.
       } else {
         return NextResponse.json({ ok: false, error: "Choose a supported triathlon race type." }, { status: 400 });
       }
     } else {
       generatedWeeksRaw = buildRunningPlanScaffold({ userParams: secondaryEvent && horizonDate > userParams.raceDate ? { ...userParams, raceDate: horizonDate } : userParams, weekMeta });
       if (secondaryEvent && horizonDate > userParams.raceDate) { const primaryWeek = generatedWeeksRaw.find(week => Object.keys(week.days).includes(userParams.raceDate)); if (primaryWeek) primaryWeek.days[userParams.raceDate] = [{ sport: "other", title: "Race Day", type: "race_day", priority: "anchor", details: `Primary event: ${userParams.raceType}.` }]; }
-      scaffoldFirst = true;
     }
 
     generatedWeeksRaw = integrateSecondaryEvent(generatedWeeksRaw, userParams);
@@ -493,7 +493,7 @@ export async function POST(req: Request) {
         timeBudgetAdjustedWeeks: adjustedWeeks,
         scheduleMovedSessions: movedSessions,
         scheduleDroppedSessions: droppedSessions,
-        ...(scaffoldFirst ? { enrichment: { pending: true, enrichedWeeks: [] as number[] } } : {}),
+        ...(enrichmentPending ? { enrichment: { pending: true, enrichedWeeks: [] as number[] } } : {}),
       },
     };
 
@@ -530,6 +530,11 @@ export async function POST(req: Request) {
     }
 
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
+    if (normalizedPlanType === "triathlon") {
+      detailTriathlon(planForStorage.weeks, sessions);
+      planForStorage.days = flattenWeekDays(planForStorage.weeks);
+      planForStorage.metadata = { ...planForStorage.metadata, timedWorkouts: true };
+    }
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });
     }
@@ -562,7 +567,7 @@ export async function POST(req: Request) {
       planId,
       sessionsCreated,
       stravaCalibrated: stravaHistoryRows.length > 0,
-      enrichmentPending: scaffoldFirst,
+      enrichmentPending,
       totalWeeks,
       validationScore: validation.score,
       validationWarnings: validation.warnings.length,

@@ -226,6 +226,23 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     [reveal, ready] = useState<string | null>(null),
     [showHighlights, show] = useState(false),
     [include, allow] = useState(true);
+  const [reading, setReading] = useState(false);
+  const [pool, setPool] = useState<string[]>([]);
+  const [review, setReview] = useState<{
+    source: string;
+    context: Record<string, unknown>;
+    lines: string[];
+    extra: string[];
+  } | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const limited = tags.includes('Limited pool access');
+  const athleteNotes = [
+    ...tags.filter((t) => t !== 'Limited pool access'),
+    limited ? 'I can only swim on ' + pool.join(' and ') : '',
+    notes.trim(),
+  ]
+    .filter(Boolean)
+    .join('. ');
   const stravaReady = strava.connected && include;
   const magicSteps = generationSteps(stravaReady);
   const calendarDays = useMemo(() => buildCalendarDays(calendarMonth), [calendarMonth]);
@@ -382,7 +399,16 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
           maxHours: hours,
           restDay: 'Monday',
           planType: 'triathlon',
-          athleteNotes: [...tags, notes.trim()].filter(Boolean).join('. ') || undefined,
+          athleteNotes: athleteNotes || undefined,
+          athleteContext:
+            athleteNotes && review?.source === athleteNotes && confirmed
+              ? {
+                  version: 1,
+                  sourceNotes: athleteNotes,
+                  confirmedAt: new Date().toISOString(),
+                  context: review.context,
+                }
+              : undefined,
           twoADaysAllowed: false,
           clientUserId: user.id,
           useStravaHistory: stravaReady,
@@ -450,7 +476,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     'Anything else we should know?',
     'Ready to build your plan?',
   ];
-  const busy = connectingStrava || syncingStrava;
+  const busy = connectingStrava || syncingStrava || reading;
   const select = (label: string, sub: string, chosen: boolean, press: () => void) => (
     <Pressable
       key={label}
@@ -477,8 +503,73 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     setError(null);
     setSuccess(null);
   }
+  async function readRules() {
+    if (limited && !pool.length) {
+      setError('Choose your pool days or remove Limited pool access.');
+      return;
+    }
+    setConfirmed(false);
+    setError(null);
+    setReading(true);
+    try {
+      const context: Record<string, unknown> = {};
+      const lines: string[] = [],
+        extra: string[] = [];
+      if (notes.trim()) {
+        const response = await apiFetch('/api/athlete-context/interpret', {
+          method: 'POST',
+          body: JSON.stringify({ notes: notes.trim() }),
+        });
+        const parsed = await response.json();
+        if (!response.ok || !parsed.context || !Array.isArray(parsed.summary))
+          throw Error(parsed.error || 'Unable to review your notes. Retry or edit them.');
+        Object.assign(context, parsed.context);
+        lines.push(...parsed.summary);
+        extra.push(...(parsed.contextOnly || []));
+        if (!lines.length && !extra.length) extra.push(notes.trim());
+      }
+      if (limited) {
+        const availability = context.sportAvailability as Record<string, string[]> | undefined;
+        if (
+          availability?.swim &&
+          (availability.swim.length !== pool.length || pool.some((d) => !availability.swim.includes(d)))
+        )
+          throw Error('Your pool days and written notes disagree. Edit them to match.');
+        context.sportAvailability = { ...availability, swim: pool };
+        if (!availability?.swim) lines.push('Swim only ' + pool.join(' & '));
+      }
+      for (const [tag, key, day] of [
+        ['Saturday long ride', 'preferredLongRideDay', 'Saturday'],
+        ['Sunday long run', 'preferredLongRunDay', 'Sunday'],
+      ]) {
+        if (!tags.includes(tag)) continue;
+        if (context[key] && context[key] !== day)
+          throw Error('Your notes conflict with ' + tag + '. Edit them to match.');
+        if (!context[key]) lines.push('Prefer ' + tag);
+        context[key] = day;
+      }
+      extra.push(
+        ...tags.filter((t) => ['Weekday mornings', 'Frequent travel', 'Focus on running'].includes(t)),
+      );
+      setReview({ source: athleteNotes, context, lines, extra });
+      edit(false);
+      move(6);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not review notes. Try again.');
+    } finally {
+      setReading(false);
+    }
+  }
   function forward() {
+    if (step === 'notes') {
+      void readRules();
+      return;
+    }
     if (step === 'review') {
+      if (athleteNotes && (review?.source !== athleteNotes || !confirmed)) {
+        move(5);
+        return;
+      }
       generatePlan();
       return;
     }
@@ -509,6 +600,16 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
             disabled={busy}
             hitSlop={10}
             onPress={() => {
+              if (step === 'notes') {
+                setNotes('');
+                change([]);
+                setPool([]);
+                setReview(null);
+                setConfirmed(false);
+                edit(false);
+                move(6);
+                return;
+              }
               if (step === 'strava') allow(false);
               forward();
             }}
@@ -722,6 +823,8 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               multiline
               textAlignVertical="top"
               value={notes}
+              editable={!reading}
+              maxLength={5000}
               onChangeText={setNotes}
               placeholder="Travel, pool access, preferred training times…"
               style={[ui.box, { height: 156 }]}
@@ -737,6 +840,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               ].map((t) => (
                 <Pressable
                   key={t}
+                  disabled={reading}
                   onPress={() => change(tags.includes(t) ? tags.filter((v) => v !== t) : [...tags, t])}
                 >
                   <Text
@@ -751,6 +855,30 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
                 </Pressable>
               ))}
             </View>
+            {limited ? (
+              <View style={{ gap: 8 }}>
+                <Text style={ui.label}>Which days can you swim?</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((d) => (
+                    <Pressable
+                      key={d}
+                      disabled={reading}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: pool.includes(d) }}
+                      onPress={() => setPool(pool.includes(d) ? pool.filter((x) => x !== d) : [...pool, d])}
+                      style={{
+                        paddingVertical: 14,
+                        paddingHorizontal: 10,
+                        borderRadius: 12,
+                        backgroundColor: pool.includes(d) ? C.ink : C.soft,
+                      }}
+                    >
+                      <Text style={{ color: pool.includes(d) ? 'white' : C.ink }}>{d.slice(0, 3)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </>
         ) : null}
         {step === 'review' ? (
@@ -761,13 +889,42 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               </Text>
               <Text style={[ui.num, ui.white]}>{raceType}</Text>
             </Gradient>
+            {step === 'review' && athleteNotes && review?.source === athleteNotes ? (
+              <View style={[ui.box, { gap: 10 }]}>
+                <Text style={ui.title}>Check your schedule rules</Text>
+                {review.lines.map((line, i) => (
+                  <Text key={i} style={ui.label}>
+                    {line}
+                  </Text>
+                ))}
+                {review.extra.map((line, i) => (
+                  <Text key={i} style={ui.meta}>
+                    Context only · {line}
+                  </Text>
+                ))}
+                <Text style={ui.meta}>
+                  Only the rules shown here affect scheduling. Edit Preferences below if a restriction is
+                  missing.
+                </Text>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: confirmed }}
+                  onPress={() => setConfirmed(!confirmed)}
+                  style={[ui.row, { paddingVertical: 12 }]}
+                >
+                  <Feather name={confirmed ? 'check-square' : 'square'} size={20} />
+                  <Text style={ui.label}>I’ve reviewed these rules</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {[
               raceType,
               raceDate,
               experience,
               hours + ' hours',
               stravaReady ? 'Connected' : 'Off',
-              [...tags, notes].filter(Boolean).join(' · ') || 'None',
+              athleteNotes || 'None',
             ].map((t, i) => (
               <Pressable
                 key={i}
@@ -790,7 +947,12 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
       {error ? <Text style={{ color: '#a63d3d' }}>{error}</Text> : null}
       <View style={{ paddingBottom: Math.max(24, insets.bottom + 12) }}>
         <Button
-          disabled={busy || !projectedWeeks || (step === 'strava' && strava.loading)}
+          disabled={
+            busy ||
+            (step === 'review' && !!athleteNotes && !confirmed) ||
+            !projectedWeeks ||
+            (step === 'strava' && strava.loading)
+          }
           color={step === 'strava' && !strava.connected ? '#cd4308' : undefined}
           label={
             step === 'strava' && !strava.connected

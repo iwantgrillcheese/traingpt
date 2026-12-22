@@ -1,3 +1,4 @@
+import {fitsSlot,timedFormat} from '@/utils/timedWorkout';
 // /app/api/enrich-week/route.ts
 //
 // Enriches a single week of an already-saved running or triathlon plan.
@@ -86,15 +87,11 @@ The week's structure is FINAL: dates, sports, titles, session types, and duratio
 Your only job is to rewrite each session's "details" so it reads like a real coach wrote it.
 
 Each details value MUST:
-- Keep this exact four-line structure:
-Purpose: <one sentence on why this session exists in this phase>
-Workout: <executable prescription: warmup, main set, cooldown, with durations/distances>
-Intensity: <concrete targets using the athlete's numbers: watts ranges, pace ranges, swim send-offs; include RPE as fallback>
-Coach note: <one or two sentences; when a previous-week key session is provided, reference the progression from it>
+${timedFormat}
 - Use the athlete's FTP / threshold pace / swim pace to write NUMERIC targets. Never write only "easy" or "moderate" when numbers are available.
-- Write swim main sets as actual sets (e.g. 8x100 @ 1:45 send-off, r15) — never "45min endurance swim".
+- Write swim main sets as actual sets (e.g. alternating drill and freestyle lengths) — never "45min endurance swim".
 - Fit the prescribed durationMinutes. Do not make sessions harder or longer than prescribed.
-- No motivational filler. No markdown. Plain text with the four labeled lines.
+- No motivational filler. No markdown. Plain text with the five labeled lines.
 
 Return ONLY valid JSON:
 {"sessions":[{"date":"YYYY-MM-DD","sport":"...","title":"...","details":"..."}]}
@@ -153,15 +150,6 @@ ${JSON.stringify(slots, null, 2)}
 `.trim();
 }
 
-function validDetails(text: unknown): text is string {
-  if (typeof text !== 'string') return false;
-  const t = text.trim();
-  if (t.length < 60) return false;
-  if (!/purpose:/i.test(t) || !/workout:/i.test(t)) return false;
-  if (!/\d/.test(t)) return false; // must contain at least one concrete number
-  return true;
-}
-
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -194,6 +182,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, skipped: true, reason: 'This plan type does not use post-generation enrichment.' });
     }
 
+    if(plan.metadata?.timedWorkouts) return NextResponse.json({ok:true,skipped:true,reason:'Already detailed'});
     const weeks = Array.isArray(plan.weeks) ? plan.weeks : [];
     const week = weeks[weekIndex];
     if (!week || !isPlainRecord(week.days)) {
@@ -232,12 +221,15 @@ export async function POST(req: Request) {
 
     // Apply enriched details onto matching slots only. Anything unmatched or
     // invalid keeps its deterministic scaffold details.
-    const updates: Array<{ date: string; sport: string; title: string; details: string }> = [];
+    const updates: Array<{ date: string; sport: string; title: string; duration: number; details: string }> = [];
+    let totalSlots=0;
     let enrichedCount = 0;
 
     for (const [date, items] of Object.entries(week.days)) {
       const sessions = asStructuredSessions(items);
       for (const session of sessions) {
+        if(session.type==='race_day'||!session.durationMinutes) continue;
+        totalSlots++;
         const match = enriched.find(
           (e) =>
             isPlainRecord(e) &&
@@ -245,13 +237,41 @@ export async function POST(req: Request) {
             String(e.sport ?? '').toLowerCase() === String(session.sport ?? '').toLowerCase() &&
             String(e.title ?? '').trim().toLowerCase() === String(session.title ?? '').trim().toLowerCase()
         );
-        if (match && validDetails(match.details)) {
+        if (match && fitsSlot(match.details,session.durationMinutes)) {
           session.details = match.details.trim();
-          updates.push({ date, sport: String(session.sport ?? ''), title: String(session.title ?? ''), details: session.details });
+          updates.push({ date, duration:session.durationMinutes, sport: String(session.sport ?? ''), title: String(session.title ?? ''), details: session.details });
           enrichedCount += 1;
         }
       }
       week.days[date] = sessions as any;
+    }
+
+    if(!totalSlots||updates.length!==totalSlots)return NextResponse.json({ok:true,kept:'scaffold',enrichedCount:0,totalSlots});
+    // Mirror enriched details onto sessions rows so calendar/Today views update.
+    for (const update of updates) {
+      const { data: rows } = await supabase
+        .from('sessions')
+        .select('id, title, structured_workout')
+        .eq('duration', update.duration)
+        .eq('user_id', user.id)
+        .eq('plan_id', planId)
+        .eq('date', update.date)
+        .eq('sport', update.sport.toLowerCase());
+
+      const candidates = Array.isArray(rows) ? rows : [];
+      const target =
+        candidates.length === 1
+          ? candidates[0]
+          : candidates.find((r) => String(r.title ?? '').trim().toLowerCase() === update.title.trim().toLowerCase());
+
+      if (!target?.id) return NextResponse.json({ok:false,error:'Session no longer matches the plan.'},{status:409});
+      if (target.structured_workout != null) continue;
+      const { data: saved, error } = await supabase.from('sessions')
+        .update({ details: update.details })
+        .eq('id', target.id).eq('user_id', user.id).eq('plan_id', planId)
+        .eq('date', update.date).eq('duration', update.duration)
+        .is('structured_workout', null).select('id').maybeSingle();
+      if (error || !saved) return NextResponse.json({ ok: false, error: 'Could not save session details.' }, { status: 409 });
     }
 
     // Persist plan JSON with enrichment progress metadata.
@@ -289,32 +309,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Failed to save enriched week' }, { status: 500 });
     }
 
-    // Mirror enriched details onto sessions rows so calendar/Today views update.
-    for (const update of updates) {
-      const { data: rows } = await supabase
-        .from('sessions')
-        .select('id, title')
-        .eq('user_id', user.id)
-        .eq('plan_id', planId)
-        .eq('date', update.date)
-        .eq('sport', update.sport.toLowerCase());
-
-      const candidates = Array.isArray(rows) ? rows : [];
-      const target =
-        candidates.length === 1
-          ? candidates[0]
-          : candidates.find((r) => String(r.title ?? '').trim().toLowerCase() === update.title.trim().toLowerCase());
-
-      if (target?.id) {
-        await supabase.from('sessions').update({ details: update.details }).eq('id', target.id);
-      }
-    }
-
     return NextResponse.json({
       ok: true,
       weekIndex,
       enrichedCount,
-      totalSlots: updates.length,
+      totalSlots,
       pendingWeeks: weeks.length - enrichedWeeks.length,
     });
   } catch (error) {

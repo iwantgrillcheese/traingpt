@@ -30,10 +30,14 @@ export async function enrichPlanInBackground({
       if (activeFor !== planId) return; // superseded by a newer plan
 
       try {
-        await apiFetch('/api/enrich-week', {
+        const response = await apiFetch('/api/enrich-week', {
           method: 'POST',
           body: JSON.stringify({ planId, weekIndex, clientUserId: userId }),
         });
+        if (!response.ok) throw Error('Week request failed: ' + response.status);
+        const payload = await response.json();
+        if (payload.skipped) return;
+        if (!payload.ok || payload.kept) console.warn('Week kept its original details', weekIndex);
       } catch (error) {
         // Per-week failures are non-fatal; scaffold details remain complete.
         console.error('[enrichPlan] week failed, continuing', { planId, weekIndex, error });

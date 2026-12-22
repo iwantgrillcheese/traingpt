@@ -1,3 +1,4 @@
+import { fitsSlot, timedFormat } from '@/utils/timedWorkout';
 import { NextResponse } from 'next/server';
 import { OpenAI } from 'openai';
 import {
@@ -49,10 +50,13 @@ export async function POST(req: Request) {
     const body = (await req.json()) as GenerateDetailedSessionPayload;
 
     const sessionId = body.sessionId?.trim() || null;
-    const date = body.date?.trim() || null;
-    const title = body.title?.trim() || null;
-    const details = body.details?.trim() || '';
-    const sport = body.sport?.trim() || 'unknown';
+    if (!sessionId) return NextResponse.json({error:'Select a saved session.'},{status:400});
+    const {data:slot,error:readError}=await supabase.from('sessions')
+      .select('date,title,sport,details,duration,structured_workout')
+      .eq('id',sessionId).eq('user_id',user.id).maybeSingle();
+    if(readError||!slot)return NextResponse.json({error:'Could not load this session.'},{status:404});
+    const {date,title,sport,details,duration}=slot;
+    if(!Number.isInteger(duration)||duration<3)return NextResponse.json({error:'A planned duration is required.'},{status:422});
 
     const fuelingEnabled = body.fueling?.enabled === true;
 
@@ -75,17 +79,9 @@ export async function POST(req: Request) {
     const systemPrompt = `
 You are a world-class endurance coach. Generate a detailed workout for the athlete.
 
-Return concise, structured output in exactly this layout:
-
-Workout Title: <one line>
-Warmup:
-- <bullet>
-Main Set:
-- <bullet>
-Cooldown:
-- <bullet>
-Fueling:
-- <bullet> (only if fueling guidance is requested)
+${timedFormat}
+Scheduled duration: ${duration} minutes.
+${fuelingEnabled ? 'Add exactly one sixth line beginning "Fueling: " for all fueling guidance.' : ''}
 
 Rules:
 - Keep bullets short and practical.
@@ -106,7 +102,7 @@ ${
     ? `Fueling athlete context:
 - Body weight (kg): ${fuelingContext?.bodyWeightKg ?? 'not provided'}
 - Body fat (%): ${fuelingContext?.bodyFatPct ?? 'not provided'}
-- Planned duration (min): ${fuelingContext?.workoutDurationMin ?? 'not provided'}
+- Planned duration (min): ${duration}
 - Sweat rate (L/hr): ${fuelingContext?.sweatRateLPerHour ?? 'not provided'}
 
 If fueling is requested, add a Fueling section with:
@@ -132,24 +128,24 @@ Use ranges when precision is uncertain and clearly label assumptions.`
 
     const structuredWorkout = completion.choices?.[0]?.message?.content?.trim() ?? '';
 
-    if (!structuredWorkout) {
+    if (!fitsSlot(structuredWorkout,duration,fuelingEnabled)) {
       return NextResponse.json(
-        { error: 'No detailed workout was generated.' },
+        { error: 'The new workout didn’t match your time budget. Your existing workout is unchanged.' },
         { status: 502 }
       );
     }
 
     if (sessionId) {
-      const { error: updateError } = await supabase
+      const { data: updated,error: updateError } = await supabase
         .from('sessions')
         .update({
           structured_workout: structuredWorkout,
           details: structuredWorkout,
         })
         .eq('id', sessionId)
-        .eq('user_id', user.id);
+        .eq('user_id', user.id).eq('duration',duration).eq('date',date).select('id').maybeSingle();
 
-      if (updateError) {
+      if (updateError || !updated) {
         console.error('[generate-detailed-session] session update failed:', updateError);
 
         return NextResponse.json(

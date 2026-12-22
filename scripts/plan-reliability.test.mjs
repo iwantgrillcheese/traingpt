@@ -199,7 +199,7 @@ test('half marathon uses half-marathon targets', () => {
 });
 
 class AuthError extends Error {}
-async function finalize({ athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
+async function finalize({ experience = "Intermediate", useStravaHistory, athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
   const calls = [];
   const query = {};
   for (const method of ['select', 'eq', 'gte', 'order', 'limit']) query[method] = () => query;
@@ -211,7 +211,7 @@ async function finalize({ athleteContext, athleteNotes, planType = 'running', ra
   const route = await load('app/api/finalize-plan/route.ts', {
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/supabase/server': { AuthError, assertSameUser: () => {}, requireUser: async () => ({ id: 'athlete' }),
-      createRouteSupabaseClient: async () => ({ from: () => query, rpc: async (name, args) => {
+      createRouteSupabaseClient: async () => ({ from: table => { if (useStravaHistory === false) assert.notEqual(table, 'strava_activities'); return query; }, rpc: async (name, args) => {
         calls.push({ name, args });
         return { data: persistError ? null : { plan_id: 'saved-plan', sessions_created: args.p_sessions.length }, error: persistError };
       } }),
@@ -219,7 +219,7 @@ async function finalize({ athleteContext, athleteNotes, planType = 'running', ra
   });
   const response = await route.POST(new Request('https://traingpt.co/api/finalize-plan', { method: 'POST', body: JSON.stringify({
     clientUserId: 'athlete', planType, raceType: raceType ?? (planType === 'running' ? 'Half Marathon' : 'Olympic'), raceDate,
-    maxHours, experience: 'Intermediate', restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
+    maxHours, experience, useStravaHistory, restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
   }) }));
   return { response, payload: await response.json(), calls };
 }
@@ -237,7 +237,7 @@ test('60-week running plan saves atomically with no AI key and failed Strava loo
 test('triathlon schedule still saves without an AI key', async () => {
   const { response, payload } = await finalize({ planType: 'triathlon', raceDate: iso(addDays(addWeeks(start, 15), 6)) });
   assert.equal(response.status, 200);
-  assert.equal(payload.enrichmentPending, true);
+  assert.equal(payload.enrichmentPending, false);
 });
 
 test('availability persists through finalize validation, repair and atomic session conversion', async () => {
@@ -413,4 +413,91 @@ test('running enrichment can fail without losing the already-saved schedule', as
   assert.equal(result.kept, 'scaffold');
   assert.equal(result.enrichedCount, 0);
   assert.equal(writes, 0);
+});
+
+test('triathlon saves complete timed sessions with varied swim drills and honors history opt-out', async () => {
+  for (const [raceType, maxHours, experience, length] of [
+    ['Sprint', 4, 'Beginner', 8], ['Olympic', 5, 'Intermediate', 12],
+    ['Half Ironman (70.3)', 7, 'Intermediate', 16], ['Ironman (140.6)', 11, 'Advanced', 24],
+  ]) {
+    const { response, calls, payload } = await finalize({ planType: 'triathlon', raceType, experience, maxHours,
+      useStravaHistory: false, raceDate: iso(addDays(addWeeks(start, length - 1), 6)) });
+    assert.equal(response.status, 200, JSON.stringify(payload).slice(0, 200));
+    assert.equal(payload.enrichmentPending, false);
+    const { p_plan: plan, p_sessions: sessions } = calls[0].args;
+    const drills = new Set();
+    assert.equal(plan.metadata.timedWorkouts, true);
+    assert.equal(plan.metadata.stravaCalibrated, false);
+    for (const row of sessions) {
+      if (row.raw.type === 'race_day' || row.sport === 'other') continue;
+      assert.ok(plan.days[row.date].some(s => s.details === row.structured_workout));
+      assert.equal(row.details, row.structured_workout);
+      const blocks = [...row.details.matchAll(/^(Warm-up|Main set|Cool-down): (\d+) min (.+)$/gm)];
+      assert.equal(blocks.length, 3);
+      assert.equal(blocks.reduce((sum, m) => sum + Number(m[2]), 0), row.duration);
+      if (row.raw.type === 'swim_technique') drills.add(blocks[1][3].split('.')[0]);
+    }
+    assert.ok(drills.size >= 4, raceType);
+  }
+});
+
+test('manual generation rejects an oversized workout against the saved duration', async () => {
+  const content = 'Purpose: Endurance\nWarm-up: 5 min easy\nMain set: 989 min steady\nCool-down: 5 min easy\nIntensity: Light';
+  const { fitsSlot } = await load('utils/timedWorkout.ts');
+  assert.ok(fitsSlot(content.replace('989', '40'), 50));
+  assert.ok(!fitsSlot(content.replace('989 min steady', '40 min plus 999 min steady'), 50));
+  let writes = 0;
+  const query = { select: () => query, eq: () => query, maybeSingle: async () => ({
+    data: { date: iso(start), title: 'Swim', sport: 'swim', duration: 50 } }),
+    update: () => { writes++; throw Error('Unexpected write'); } };
+  const mod = await load('app/api/generate-detailed-session/route.ts', {
+    openai: { OpenAI: class { chat = { completions: { create: async () => ({ choices: [{ message: { content } }] }) } }; } },
+    'next/server': { NextResponse: { json: Response.json } },
+    '@/lib/supabase/server': { AuthError, requireUser: async () => ({ id: 'athlete' }),
+      createRouteSupabaseClient: async () => ({ from: () => query }) },
+  }, { OPENAI_API_KEY: 'test' });
+  const response = await mod.POST(new Request('https://traingpt.co/api/generate-detailed-session', {
+    method: 'POST', body: JSON.stringify({ sessionId: 'saved', duration: 999 }) }));
+  assert.equal(response.status, 502);
+  assert.equal(writes, 0);
+});
+
+test('empty or oversized enrichment never marks a week complete, and timed plans skip the model', async () => {
+  const date = iso(start);
+  const slot = { sport: 'run', title: 'Easy run', durationMinutes: 50, details: 'Original' };
+  const plan = { planType: 'triathlon', params: { raceType: 'Olympic', maxHours: 8 },
+    weeks: [{ ...metadata(1)[0], days: { [date]: [slot] } }], metadata: {} };
+  let calls = 0, writes = 0, sessions = [];
+  const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { id: 'saved-plan', plan } }),
+    update: () => { writes++; throw new Error('Unexpected write'); } };
+  const mod = await load('app/api/enrich-week/route.ts', {
+    openai: { default: class { chat = { completions: { create: async () => {
+      calls++;
+      return { choices: [{ message: { content: JSON.stringify({ sessions }) } }] };
+    } } }; } },
+    'next/server': { NextResponse: { json: Response.json } },
+    '@/lib/supabase/server': { AuthError, assertSameUser: () => {}, requireUser: async () => ({ id: 'athlete' }),
+      createRouteSupabaseClient: async () => ({ from: () => query }) },
+  }, { OPENAI_API_KEY: 'test' });
+  const run = async () => (await mod.POST(new Request('https://traingpt.co/api/enrich-week', { method: 'POST',
+    body: JSON.stringify({ planId: 'saved-plan', weekIndex: 0, clientUserId: 'athlete' }) }))).json();
+  assert.equal((await run()).kept, 'scaffold');
+  sessions = [{ ...slot, date, details: 'Workout: 999 min run' }];
+  assert.equal((await run()).kept, 'scaffold');
+  plan.metadata.timedWorkouts = true;
+  assert.equal((await run()).skipped, true);
+  assert.equal(calls, 2);
+  assert.equal(writes, 0);
+  assert.equal(slot.details, 'Original');
+});
+
+test('mobile limited pool selection reports a two-swim conflict without replacing the plan', async () => {
+  const athleteNotes = 'I can only swim on Wednesday';
+  const athleteContext = { version: 1, sourceNotes: athleteNotes, confirmedAt: new Date().toISOString(),
+    context: { sportAvailability: { swim: ['Wednesday'] } } };
+  const { response, calls, payload } = await finalize({ planType: 'triathlon', raceType: 'Half Ironman (70.3)',
+    raceDate: iso(addDays(addWeeks(start, 15), 6)), athleteNotes, athleteContext, twoADaysAllowed: false });
+  assert.equal(response.status, 422);
+  assert.match(payload.error, /2 swim sessions.*Wednesday/);
+  assert.equal(calls.length, 0);
 });
