@@ -1,3 +1,4 @@
+import { updateReminders } from '../lib/reminders';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -12,6 +13,8 @@ type AuthContextValue = {
   session: Session | null;
   user: User | null;
   loading: boolean;
+  recovering: boolean;
+  finishRecovery: () => void;
   signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
   signInWithGoogle: () => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
@@ -38,12 +41,19 @@ function getMobileAuthBridge() {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [recovering, recover] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const handleOAuthUrl = useCallback(async (url: string | null) => {
     if (!url) return;
-    if (!url.startsWith('traingpt://') && !url.includes('/auth/callback') && !url.includes('/auth/mobile-callback')) return;
+    if (
+      !url.startsWith('traingpt://') &&
+      !url.includes('/auth/callback') &&
+      !url.includes('/auth/mobile-callback')
+    )
+      return;
 
+    const recovery = getQueryParam(url, 'type') === 'recovery';
     const code = getQueryParam(url, 'code');
     const accessToken = getQueryParam(url, 'access_token');
     const refreshToken = getQueryParam(url, 'refresh_token');
@@ -55,6 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (code) {
         const { data, error } = await supabase.auth.exchangeCodeForSession(code);
         if (error) throw error;
+        if (data.session && recovery) recover(true);
         setSession(data.session ?? null);
         return;
       }
@@ -65,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           refresh_token: refreshToken,
         });
         if (error) throw error;
+        if (data.session && recovery) recover(true);
         setSession(data.session ?? null);
       }
     } catch (error) {
@@ -90,6 +102,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!nextSession) recover(false);
+      if (_event === 'PASSWORD_RECOVERY') recover(true);
       setSession(nextSession ?? null);
       setLoading(false);
     });
@@ -101,45 +115,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [handleOAuthUrl]);
 
-  const value = useMemo<AuthContextValue>(() => ({
-    session,
-    user: session?.user ?? null,
-    loading,
-    async signInWithEmail(email: string, password: string) {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      return error ? { error: error.message } : {};
-    },
-    async signInWithGoogle() {
-      const nativeRedirect = getNativeAuthRedirect();
-      const redirectTo = getMobileAuthBridge();
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo,
-          skipBrowserRedirect: true,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'select_account',
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      session,
+      user: session?.user ?? null,
+      loading,
+      recovering,
+      finishRecovery: () => recover(false),
+      async signInWithEmail(email: string, password: string) {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        return error ? { error: error.message } : {};
+      },
+      async signInWithGoogle() {
+        const nativeRedirect = getNativeAuthRedirect();
+        const redirectTo = getMobileAuthBridge();
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo,
+            skipBrowserRedirect: true,
+            queryParams: {
+              access_type: 'offline',
+              prompt: 'select_account',
+            },
           },
-        },
-      });
+        });
 
-      if (error) return { error: error.message };
-      if (!data?.url) return { error: 'Could not start Google sign-in.' };
+        if (error) return { error: error.message };
+        if (!data?.url) return { error: 'Could not start Google sign-in.' };
 
-      const result = await WebBrowser.openAuthSessionAsync(data.url, nativeRedirect);
-      if (result.type === 'success') {
-        await handleOAuthUrl(result.url);
+        const result = await WebBrowser.openAuthSessionAsync(data.url, nativeRedirect);
+        if (result.type === 'success') {
+          await handleOAuthUrl(result.url);
+          return {};
+        }
+
+        if (result.type === 'cancel') return { error: 'Google sign-in was cancelled.' };
         return {};
-      }
-
-      if (result.type === 'cancel') return { error: 'Google sign-in was cancelled.' };
-      return {};
-    },
-    async signOut() {
-      await supabase.auth.signOut();
-    },
-  }), [handleOAuthUrl, loading, session]);
+      },
+      async signOut() {
+        if (session?.user.id) await updateReminders(session.user.id, [], []).catch(() => {});
+        await supabase.auth.signOut();
+      },
+    }),
+    [handleOAuthUrl, loading, session, recovering],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { AuthedExperience } from './components/AuthedExperience';
-import { LoginScreen } from './screens/LoginScreen';
+import { LoginScreen, RecoveryScreen } from './screens/LoginScreen';
 import { colors } from './design/theme';
 
 const theme = {
@@ -22,18 +22,18 @@ const theme = {
 function LoadingScreen() {
   return (
     <View style={styles.loading}>
-      <View style={styles.loadingMark} />
+      <Text style={{ fontSize: 23, fontWeight: '700', letterSpacing: -1.1, marginBottom: 18 }}>TrainGPT</Text>
       <ActivityIndicator />
-      <Text style={styles.loadingText}>Opening your training room...</Text>
     </View>
   );
 }
 
 function AppContent() {
-  const { user, loading } = useAuth();
+  const { user, loading, recovering } = useAuth();
 
   if (loading) return <LoadingScreen />;
 
+  if (user && recovering) return <RecoveryScreen />;
   return user ? <AuthedExperience key={user.id} /> : <LoginScreen />;
 }
 
@@ -57,17 +57,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.background,
   },
-  loadingMark: {
-    width: 54,
-    height: 54,
-    borderRadius: 18,
-    backgroundColor: colors.ink,
-    marginBottom: 18,
-  },
-  loadingText: {
-    marginTop: 12,
-    color: colors.muted,
-    fontWeight: '800',
-  },
 });
-

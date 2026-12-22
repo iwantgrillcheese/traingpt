@@ -1,9 +1,24 @@
+import Slider from '@react-native-community/slider';
+import { Button } from '../components/Coast';
+import { ui, C, Gradient } from '../components/TrainingUI';
+import { Highlights } from '../components/PlanGenerationExperience';
+import { Reveal } from '../components/Reveal';
+import Feather from '@expo/vector-icons/Feather';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius, shadow, spacing } from '../design/theme';
 import { useAuth } from '../auth/AuthProvider';
 import { apiFetch } from '../lib/api';
 import { enrichPlanInBackground } from '../utils/enrichPlan';
@@ -43,17 +58,53 @@ type CalendarDay = {
 
 const raceTypes: RaceType[] = ['Sprint', 'Olympic', 'Half Ironman (70.3)', 'Ironman (140.6)'];
 const experiences: Experience[] = ['Beginner', 'Intermediate', 'Advanced'];
-const hourOptions = ['3-5', '6-8', '9-12', '12+'];
 const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 const steps: { key: StepKey; eyebrow: string; title: string; subtitle: string }[] = [
-  { key: 'race', eyebrow: 'Step 1', title: 'What are you training for?', subtitle: 'Start with the race distance. TrainGPT will shape the calendar around the demands of the event.' },
-  { key: 'date', eyebrow: 'Step 2', title: 'Race day', subtitle: 'Pick the date. TrainGPT will use it to set your build length, peak timing, and taper.' },
-  { key: 'experience', eyebrow: 'Step 3', title: 'Where are you starting from?', subtitle: 'Choose the level that best reflects your current training background.' },
-  { key: 'hours', eyebrow: 'Step 4', title: 'How many hours can you train?', subtitle: 'Pick a realistic weekly range. A good plan fits your life before it stretches your fitness.' },
-  { key: 'strava', eyebrow: 'Step 5', title: 'Connect Strava', subtitle: 'Import recent swim, bike, and run history so your first week starts from reality.' },
-  { key: 'notes', eyebrow: 'Step 6', title: 'Any constraints?', subtitle: 'Tell your coach about injuries, travel, weak disciplines, preferred long ride days, or schedule limits.' },
-  { key: 'review', eyebrow: 'Step 7', title: 'Ready to build', subtitle: 'Review the setup. Then TrainGPT will generate the calendar and session structure.' },
+  {
+    key: 'race',
+    eyebrow: 'Step 1',
+    title: 'What are you training for?',
+    subtitle:
+      'Start with the race distance. TrainGPT will shape the calendar around the demands of the event.',
+  },
+  {
+    key: 'date',
+    eyebrow: 'Step 2',
+    title: 'Race day',
+    subtitle: 'Pick the date. TrainGPT will use it to set your build length, peak timing, and taper.',
+  },
+  {
+    key: 'experience',
+    eyebrow: 'Step 3',
+    title: 'Where are you starting from?',
+    subtitle: 'Choose the level that best reflects your current training background.',
+  },
+  {
+    key: 'hours',
+    eyebrow: 'Step 4',
+    title: 'How many hours can you train?',
+    subtitle: 'Pick a realistic weekly range. A good plan fits your life before it stretches your fitness.',
+  },
+  {
+    key: 'strava',
+    eyebrow: 'Step 5',
+    title: 'Connect Strava',
+    subtitle: 'Import recent swim, bike, and run history so your first week starts from reality.',
+  },
+  {
+    key: 'notes',
+    eyebrow: 'Step 6',
+    title: 'Any constraints?',
+    subtitle:
+      'Tell your coach about injuries, travel, weak disciplines, preferred long ride days, or schedule limits.',
+  },
+  {
+    key: 'review',
+    eyebrow: 'Step 7',
+    title: 'Ready to build',
+    subtitle: 'Review the setup. Then TrainGPT will generate the calendar and session structure.',
+  },
 ];
 
 function toDateKey(date: Date) {
@@ -72,20 +123,6 @@ function defaultRaceDate() {
   const date = new Date();
   date.setDate(date.getDate() + 16 * 7);
   return toDateKey(date);
-}
-
-function raceLabel(type: RaceType) {
-  if (type === 'Half Ironman (70.3)') return '70.3';
-  if (type === 'Ironman (140.6)') return '140.6';
-  return type;
-}
-
-function parseHours(option: string) {
-  if (option === '3-5') return '5';
-  if (option === '6-8') return '8';
-  if (option === '9-12') return '10';
-  if (option === '12+') return '12';
-  return '8';
 }
 
 function generationSteps(hasStrava: boolean) {
@@ -123,22 +160,6 @@ function getQueryParam(url: string, key: string) {
   return params.get(key);
 }
 
-function monthLabel(date: Date) {
-  return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(date);
-}
-
-function displayDate(value: string) {
-  const date = parseDateKey(value);
-  if (!date) return value;
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(date);
-}
-
-function shortDisplayDate(value: string) {
-  const date = parseDateKey(value);
-  if (!date) return value;
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
-}
-
 function buildCalendarDays(monthDate: Date): CalendarDay[] {
   const first = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
   const start = new Date(first);
@@ -164,27 +185,47 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
   const [raceDate, setRaceDate] = useState(initialRaceDate);
   const [calendarMonth, setCalendarMonth] = useState(() => parseDateKey(initialRaceDate) ?? new Date());
   const [experience, setExperience] = useState<Experience>('Intermediate');
-  const [hourBand, setHourBand] = useState('6-8');
   const [maxHours, setMaxHours] = useState('8');
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(() =>
+    Object.entries(user?.user_metadata?.training_defaults || {})
+      .filter(([, v]) => v)
+      .map(([k, v]) => k + ' ' + v)
+      .join('. '),
+  );
   const [generating, setGenerating] = useState(false);
   const [generationComplete, setGenerationComplete] = useState(false);
   const [generationStep, setGenerationStep] = useState(0);
-  const [generationProgress, setGenerationProgress] = useState(0);
+  const [, setGenerationProgress] = useState(0);
   const [connectingStrava, setConnectingStrava] = useState(false);
   const [syncingStrava, setSyncingStrava] = useState(false);
-  const [strava, setStrava] = useState<StravaSummary>({ connected: false, loading: true, activityCount: 0, totalHours: 0, runCount: 0, bikeCount: 0, swimCount: 0, highlights: [] });
-  const [success, setSuccess] = useState<string | null>(null);
+  const [strava, setStrava] = useState<StravaSummary>({
+    connected: false,
+    loading: true,
+    activityCount: 0,
+    totalHours: 0,
+    runCount: 0,
+    bikeCount: 0,
+    swimCount: 0,
+    highlights: [],
+  });
+  const [, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const current = steps[stepIndex];
   const step = current.key;
-  const stravaReady = strava.connected;
+  const [editing, edit] = useState(false),
+    [tags, change] = useState<string[]>([]),
+    [reveal, ready] = useState<string | null>(null),
+    [showHighlights, show] = useState(false),
+    [include, allow] = useState(true);
+  const stravaReady = strava.connected && include;
   const magicSteps = generationSteps(stravaReady);
   const calendarDays = useMemo(() => buildCalendarDays(calendarMonth), [calendarMonth]);
 
   const moveCalendarMonth = (offset: number) => {
-    setCalendarMonth((currentMonth) => new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1));
+    setCalendarMonth(
+      (currentMonth) => new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1),
+    );
   };
 
   const selectRaceDate = (date: Date) => {
@@ -211,6 +252,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         swimCount: Number(payload?.swimCount ?? 0),
         highlights: Array.isArray(payload?.highlights) ? payload.highlights : [],
       });
+      return true;
     } catch (error) {
       console.error('[PlanScreen] Strava status failed', error);
       setStrava((currentState) => ({ ...currentState, connected: false, loading: false, highlights: [] }));
@@ -253,7 +295,9 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
       const response = await apiFetch('/api/strava_sync', { method: 'POST' });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload?.error || 'Strava sync failed.');
-      await loadStravaSummary();
+      if (!(await loadStravaSummary())) throw Error('Unable to load Strava history. Try again.');
+      allow(true);
+      show(true);
       setError(null);
       if (options?.showSuccess !== false) setSuccess('Strava synced. Recent activities are ready.');
       return true;
@@ -280,7 +324,8 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         body: JSON.stringify({ appRedirect }),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload?.url) throw new Error(payload?.error || 'Could not start Strava connection.');
+      if (!response.ok || !payload?.url)
+        throw new Error(payload?.error || 'Could not start Strava connection.');
 
       const result = await WebBrowser.openAuthSessionAsync(payload.url, appRedirect);
       if (result.type === 'success') {
@@ -288,16 +333,16 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         const oauthSuccess = getQueryParam(result.url, 'success');
         if (oauthError) throw new Error(oauthError);
         if (oauthSuccess === 'strava_connected') {
-          await syncStrava({ force: true, showSuccess: false });
-          await loadStravaSummary();
-          setError(null);
-          setSuccess('Strava connected. Recent training history is ready.');
+          await syncStrava({ force: true, showSuccess: true });
         }
       }
     } catch (error) {
       console.error('[PlanScreen] Strava connect failed', error);
       setSuccess(null);
-      Alert.alert('Strava connection failed', error instanceof Error ? error.message : 'Could not connect Strava right now.');
+      Alert.alert(
+        'Strava connection failed',
+        error instanceof Error ? error.message : 'Could not connect Strava right now.',
+      );
     } finally {
       setConnectingStrava(false);
     }
@@ -306,7 +351,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
   const generatePlan = async () => {
     if (!user?.id) return;
     const hours = Number(maxHours);
-    if (!raceDate || !Number.isFinite(hours) || hours <= 0) {
+    if (!projectedWeeks || !raceDate || !Number.isFinite(hours) || hours <= 0) {
       setError('Enter a valid race date and weekly training hours.');
       return;
     }
@@ -328,7 +373,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
           maxHours: hours,
           restDay: 'Monday',
           planType: 'triathlon',
-          athleteNotes: notes.trim() || undefined,
+          athleteNotes: [...tags, notes.trim()].filter(Boolean).join('. ') || undefined,
           twoADaysAllowed: false,
           clientUserId: user.id,
           useStravaHistory: stravaReady,
@@ -358,7 +403,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
       setSuccess('Your calendar is ready. Opening Schedule...');
       setTimeout(() => {
         setGenerating(false);
-        onPlanCreated?.();
+        ready(payload.planId || '');
       }, 1600);
     } catch (err) {
       console.error('[PlanScreen] plan generation failed', err);
@@ -367,319 +412,388 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     }
   };
 
-  const continueStep = () => {
-    setError(null);
-    if (stepIndex < steps.length - 1) setStepIndex((value) => value + 1);
-    else generatePlan();
-  };
-
-  const backStep = () => {
-    setError(null);
-    if (stepIndex > 0) setStepIndex((value) => value - 1);
-  };
-
-  const handleSignOut = async () => {
+  const highlights = strava.highlights.filter((h) => h.label && h.value).slice(0, 5);
+  if (strava.activityCount && !highlights.length)
+    highlights.push({
+      label: 'Activities imported',
+      value: String(strava.activityCount),
+      detail: strava.totalHours + ' hours of training',
+    });
+  if (showHighlights && highlights.length)
+    return <Highlights items={highlights} finish={() => show(false)} />;
+  if (reveal !== null) return <Reveal id={reveal} finish={() => onPlanCreated?.()} />;
+  if (generating)
+    return (
+      <PlanGenerationExperience
+        currentStep={generationStep}
+        steps={magicSteps}
+        complete={generationComplete}
+        race={raceType}
+        weeks={projectedWeeks || 1}
+      />
+    );
+  const titles = [
+    'What are you training for?',
+    'When is race day?',
+    'Where are you starting from?',
+    'How much time can you commit?',
+    'Bring your training history with you.',
+    'Anything else we should know?',
+    'Ready to build your plan?',
+  ];
+  const busy = connectingStrava || syncingStrava;
+  const select = (label: string, sub: string, chosen: boolean, press: () => void) => (
+    <Pressable
+      key={label}
+      onPress={press}
+      style={[
+        ui.box,
+        ui.row,
+        {
+          borderColor: chosen ? C.accent : C.line,
+          backgroundColor: chosen ? C.soft : 'white',
+          minHeight: 78,
+        },
+      ]}
+    >
+      <View style={{ flex: 1, gap: 6 }}>
+        <Text style={ui.label}>{label}</Text>
+        <Text style={ui.meta}>{sub}</Text>
+      </View>
+      <Feather name={chosen ? 'check-circle' : 'circle'} color={chosen ? C.accent : '#ccd0d4'} size={20} />
+    </Pressable>
+  );
+  function move(i: number) {
+    setStepIndex(i);
     setError(null);
     setSuccess(null);
-
-    try {
-      await signOut();
-    } catch (error) {
-      console.error('[PlanScreen] sign out failed', error);
-      setError('Could not sign out. Try again.');
-    }
-  };
-
-  if (generating) {
-    return <PlanGenerationExperience currentStep={generationStep} steps={magicSteps} complete={generationComplete} progressPercent={generationProgress} />;
   }
-
+  function forward() {
+    if (step === 'review') {
+      generatePlan();
+      return;
+    }
+    if (editing) {
+      edit(false);
+      move(6);
+    } else move(stepIndex + 1);
+  }
+  const hours = Number(maxHours);
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 28 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <View style={styles.topRow}>
-          <Text style={styles.brand}>TrainGPT</Text>
-          <View style={styles.topRowActions}>
-            <Pressable onPress={handleSignOut} hitSlop={10} style={({ pressed }) => [styles.signOutButton, pressed && styles.secondaryPressed]}>
-              <Text style={styles.signOutText}>Sign out</Text>
-            </Pressable>
-            <Text style={styles.progressText}>{stepIndex + 1} / {steps.length}</Text>
-          </View>
-        </View>
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${((stepIndex + 1) / steps.length) * 100}%` }]} />
-        </View>
-
-        <Text style={styles.eyebrow}>{current.eyebrow}</Text>
-        <Text style={styles.title}>{current.title}</Text>
-        <Text style={styles.subtitle}>{current.subtitle}</Text>
-
-        <View style={styles.card}>
-          {step === 'race' ? (
-            <View style={styles.optionStack}>
-              {raceTypes.map((option) => (
-                <Pressable key={option} onPress={() => setRaceType(option)} style={({ pressed }) => [styles.largeOption, raceType === option && styles.optionActive, pressed && styles.pressedOption]}>
-                  <Text style={[styles.largeOptionText, raceType === option && styles.optionTextActive]}>{raceLabel(option)}</Text>
-                  <Text style={[styles.largeOptionMeta, raceType === option && styles.optionTextActive]}>{option}</Text>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[
+        ui.screen,
+        { paddingHorizontal: 24, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 14, gap: 16 },
+      ]}
+    >
+      <View style={ui.spread}>
+        <Pressable
+          disabled={busy}
+          accessibilityLabel="Back"
+          onPress={() => (editing ? forward() : stepIndex ? move(stepIndex - 1) : signOut())}
+          hitSlop={12}
+        >
+          <Feather name={stepIndex ? 'chevron-left' : 'log-out'} size={21} />
+        </Pressable>
+        <Text style={ui.meta}>{stepIndex === 6 ? 'Review' : stepIndex + 1 + ' of 6'}</Text>
+        {step === 'strava' || step === 'notes' ? (
+          <Pressable
+            disabled={busy}
+            hitSlop={10}
+            onPress={() => {
+              if (step === 'strava') allow(false);
+              forward();
+            }}
+          >
+            <Text style={ui.meta}>Skip</Text>
+          </Pressable>
+        ) : (
+          <View style={{ width: 22 }} />
+        )}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 5 }}>
+        {steps.slice(0, 6).map((s, i) => (
+          <View
+            key={s.key}
+            style={{
+              flex: 1,
+              height: 3,
+              borderRadius: 4,
+              backgroundColor: i <= stepIndex ? C.accent : C.line,
+            }}
+          />
+        ))}
+      </View>
+      <ScrollView
+        key={step}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: 13, paddingVertical: 13 }}
+      >
+        <Text style={ui.head}>{titles[stepIndex]}</Text>
+        <Text style={[ui.meta, { fontSize: 15, lineHeight: 22, marginBottom: 12 }]}>
+          {step === 'review'
+            ? 'Generating saves your schedule. You can explore each week before opening Home.'
+            : step === 'hours'
+              ? 'Choose your maximum training time in a typical week.'
+              : step === 'strava'
+                ? 'Import recent activities to inform your starting volume and automatically match workouts.'
+                : current.subtitle}
+        </Text>
+        {step === 'race'
+          ? raceTypes.map((r, i) =>
+              select(
+                r,
+                [
+                  '750 m swim · 20 km bike · 5 km run',
+                  '1.5 km swim · 40 km bike · 10 km run',
+                  '1.2 mi swim · 56 mi bike · 13.1 mi run',
+                  '2.4 mi swim · 112 mi bike · 26.2 mi run',
+                ][i],
+                raceType === r,
+                () => setRaceType(r),
+              ),
+            )
+          : null}
+        {step === 'experience'
+          ? experiences.map((r, i) =>
+              select(
+                r,
+                [
+                  'I’m new to structured endurance training.',
+                  'I train regularly and have race experience.',
+                  'I have several seasons of structured training.',
+                ][i],
+                experience === r,
+                () => setExperience(r),
+              ),
+            )
+          : null}
+        {step === 'date' ? (
+          <>
+            <Gradient>
+              <Text style={ui.hint}>{raceDate}</Text>
+              <Text style={[ui.num, ui.white]}>{projectedWeeks} weeks to prepare</Text>
+            </Gradient>
+            <View style={ui.box}>
+              <View style={ui.spread}>
+                <Pressable hitSlop={10} onPress={() => moveCalendarMonth(-1)}>
+                  <Feather name="chevron-left" size={22} />
                 </Pressable>
-              ))}
-            </View>
-          ) : null}
-
-          {step === 'date' ? (
-            <View>
-              <View style={styles.raceHero}>
-                <Text style={styles.raceHeroLabel}>Selected race day</Text>
-                <Text style={styles.raceHeroDate}>{shortDisplayDate(raceDate)}</Text>
-                <View style={styles.raceHeroDivider} />
-                <View style={styles.phaseRow}>
-                  <View style={styles.phaseMetric}>
-                    <Text style={styles.phaseMetricValue}>{projectedWeeks ?? '-'}</Text>
-                    <Text style={styles.phaseMetricLabel}>weeks to build</Text>
-                  </View>
-                  <View style={styles.phasePill}>
-                    <Text style={styles.phasePillText}>Base → Build → Peak → Taper</Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.calendarCard}>
-                <View style={styles.calendarHeader}>
-                  <Pressable onPress={() => moveCalendarMonth(-1)} style={({ pressed }) => [styles.monthButton, pressed && styles.secondaryPressed]}>
-                    <Text style={styles.monthButtonText}>‹</Text>
-                  </Pressable>
-                  <Text style={styles.calendarTitle}>{monthLabel(calendarMonth)}</Text>
-                  <Pressable onPress={() => moveCalendarMonth(1)} style={({ pressed }) => [styles.monthButton, pressed && styles.secondaryPressed]}>
-                    <Text style={styles.monthButtonText}>›</Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.weekdayRow}>
-                  {weekdays.map((day, index) => <Text key={`${day}-${index}`} style={styles.weekdayText}>{day}</Text>)}
-                </View>
-
-                <View style={styles.calendarGrid}>
-                  {calendarDays.map((day) => {
-                    const selected = day.key === raceDate;
-                    return (
-                      <Pressable key={day.key} onPress={() => selectRaceDate(day.date)} style={({ pressed }) => [styles.dayCell, selected && styles.dayCellSelected, pressed && styles.dayCellPressed]}>
-                        <Text style={[styles.dayText, !day.inMonth && styles.dayTextMuted, selected && styles.dayTextSelected]}>{day.date.getDate()}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            </View>
-          ) : null}
-
-          {step === 'experience' ? (
-            <View style={styles.optionStack}>
-              {experiences.map((option) => (
-                <Pressable key={option} onPress={() => setExperience(option)} style={({ pressed }) => [styles.largeOption, experience === option && styles.optionActive, pressed && styles.pressedOption]}>
-                  <Text style={[styles.largeOptionText, experience === option && styles.optionTextActive]}>{option}</Text>
-                  <Text style={[styles.largeOptionMeta, experience === option && styles.optionTextActive]}>{option === 'Beginner' ? 'Newer to structured triathlon training' : option === 'Intermediate' ? 'Consistent training, building toward performance' : 'Experienced athlete with higher training tolerance'}</Text>
+                <Text style={ui.label}>
+                  {calendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                </Text>
+                <Pressable hitSlop={10} onPress={() => moveCalendarMonth(1)}>
+                  <Feather name="chevron-right" size={22} />
                 </Pressable>
-              ))}
-            </View>
-          ) : null}
-
-          {step === 'hours' ? (
-            <View style={styles.grid}>
-              {hourOptions.map((option) => (
-                <Pressable key={option} onPress={() => { setHourBand(option); setMaxHours(parseHours(option)); }} style={({ pressed }) => [styles.tile, hourBand === option && styles.optionActive, pressed && styles.pressedOption]}>
-                  <Text style={[styles.tileText, hourBand === option && styles.optionTextActive]}>{option}</Text>
-                  <Text style={[styles.tileMeta, hourBand === option && styles.optionTextActive]}>hrs/wk</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-
-          {step === 'strava' ? (
-            <View style={styles.stravaBox}>
-              <View style={styles.stravaTopRow}>
-                <View style={styles.stravaLogo}><Text style={styles.stravaLogoText}>S</Text></View>
-                <View style={styles.stravaHeaderCopy}>
-                  <Text style={styles.stravaStatus}>Strava</Text>
-                  <Text style={styles.stravaConnection}>{stravaReady ? 'Connected' : 'Optional import'}</Text>
-                </View>
               </View>
-
-              {strava.loading || syncingStrava ? (
-                <View style={styles.loadingRow}>
-                  <ActivityIndicator />
-                  <Text style={styles.loadingText}>{syncingStrava ? 'Syncing recent activities...' : 'Checking connection...'}</Text>
-                </View>
-              ) : stravaReady ? (
-                <>
-                  <Text style={styles.stravaBig}>Training history ready</Text>
-                  <Text style={styles.stravaMeta}>TrainGPT found your recent activity and will use it to calibrate your opening load.</Text>
-
-                  <View style={styles.stravaStatsGrid}>
-                    <View style={styles.stravaStatLarge}><Text style={styles.stravaStatValue}>{strava.activityCount}</Text><Text style={styles.stravaStatLabel}>Activities</Text></View>
-                    <View style={styles.stravaStatLarge}><Text style={styles.stravaStatValue}>{strava.totalHours}</Text><Text style={styles.stravaStatLabel}>Hours</Text></View>
-                    <View style={styles.stravaStat}><Text style={styles.stravaStatValueSmall}>{strava.runCount}</Text><Text style={styles.stravaStatLabel}>Runs</Text></View>
-                    <View style={styles.stravaStat}><Text style={styles.stravaStatValueSmall}>{strava.bikeCount}</Text><Text style={styles.stravaStatLabel}>Rides</Text></View>
-                    <View style={styles.stravaStat}><Text style={styles.stravaStatValueSmall}>{strava.swimCount}</Text><Text style={styles.stravaStatLabel}>Swims</Text></View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                {weekdays.map((w, i) => (
+                  <Text key={i} style={[ui.meta, { width: '14.28%', textAlign: 'center' }]}>
+                    {w}
+                  </Text>
+                ))}
+                {calendarDays.map((d) => (
+                  <Pressable
+                    disabled={d.key <= toDateKey(new Date())}
+                    key={d.key}
+                    onPress={() => selectRaceDate(d.date)}
+                    style={{
+                      width: '14.28%',
+                      paddingVertical: 11,
+                      backgroundColor: d.key === raceDate ? C.accent : 'transparent',
+                      opacity: !d.inMonth || d.key <= toDateKey(new Date()) ? 0.25 : 1,
+                      borderRadius: 23,
+                    }}
+                  >
+                    <Text style={{ textAlign: 'center', color: d.key === raceDate ? 'white' : C.ink }}>
+                      {d.date.getDate()}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          </>
+        ) : null}
+        {step === 'hours' ? (
+          <>
+            <View style={[ui.spread, { paddingVertical: 32 }]}>
+              {[-1, 0, 1].map((n) =>
+                n ? (
+                  <Pressable
+                    key={n}
+                    style={ui.box}
+                    onPress={() => setMaxHours(String(Math.max(3, Math.min(20, hours + n))))}
+                  >
+                    <Feather name={n < 0 ? 'minus' : 'plus'} size={20} />
+                  </Pressable>
+                ) : (
+                  <View key={0}>
+                    <Text style={[ui.head, { fontSize: 61, textAlign: 'center', fontWeight: '400' }]}>
+                      {maxHours}
+                    </Text>
+                    <Text style={ui.meta}>hours / week</Text>
                   </View>
-
-                  {strava.highlights.length > 0 ? (
-                    <View style={styles.highlightGrid}>
-                      {strava.highlights.slice(0, 3).map((highlight) => (
-                        <View key={`${highlight.label}-${highlight.value}`} style={styles.highlightCard}>
-                          <Text style={styles.highlightLabel}>{highlight.label}</Text>
-                          <Text style={styles.highlightValue}>{highlight.value}</Text>
-                          <Text style={styles.highlightDetail}>{highlight.detail}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-
-                  <Pressable onPress={() => syncStrava()} disabled={syncingStrava} style={({ pressed }) => [styles.stravaButtonSecondary, syncingStrava && styles.disabledButton, pressed && styles.secondaryPressed]}>
-                    <Text style={styles.stravaButtonSecondaryText}>{syncingStrava ? 'Syncing...' : 'Refresh Strava data'}</Text>
-                  </Pressable>
-                </>
-              ) : (
-                <>
-                  <Text style={styles.stravaBig}>Use real training history</Text>
-                  <Text style={styles.stravaMeta}>Connect Strava to pull recent swim, bike, and run activity before plan generation.</Text>
-                  <Pressable onPress={connectStrava} disabled={connectingStrava} style={({ pressed }) => [styles.stravaButton, connectingStrava && styles.disabledButton, pressed && styles.primaryPressed]}>
-                    <Text style={styles.stravaButtonText}>{connectingStrava ? 'Connecting...' : 'Connect with Strava'}</Text>
-                  </Pressable>
-                  <Text style={styles.body}>You can skip this and still build a plan.</Text>
-                </>
+                ),
               )}
             </View>
-          ) : null}
-
-          {step === 'notes' ? (
-            <View>
-              <Text style={styles.label}>Coach notes</Text>
-              <TextInput value={notes} onChangeText={setNotes} placeholder="Travel, injuries, weak disciplines, schedule constraints, long ride preferences..." placeholderTextColor={colors.faint} multiline style={[styles.input, styles.textArea]} />
-            </View>
-          ) : null}
-
-          {step === 'review' ? (
-            <View>
-              <Text style={styles.reviewTitle}>{raceLabel(raceType)} plan</Text>
-              <View style={styles.reviewGrid}>
-                <View style={styles.reviewItem}><Text style={styles.reviewValue}>{projectedWeeks ?? '-'}</Text><Text style={styles.reviewLabel}>Weeks</Text></View>
-                <View style={styles.reviewItem}><Text style={styles.reviewValue}>{maxHours}h</Text><Text style={styles.reviewLabel}>Weekly cap</Text></View>
-                <View style={styles.reviewItem}><Text style={styles.reviewValue}>{experience}</Text><Text style={styles.reviewLabel}>Level</Text></View>
-                <View style={styles.reviewItem}><Text style={styles.reviewValue}>{stravaReady ? 'Ready' : 'Off'}</Text><Text style={styles.reviewLabel}>Strava history</Text></View>
+            <Slider
+              value={hours}
+              minimumValue={3}
+              maximumValue={20}
+              step={1}
+              minimumTrackTintColor={C.accent}
+              onValueChange={(v) => setMaxHours(String(v))}
+            />
+            <View style={[ui.box, { backgroundColor: C.soft }]}>
+              <Text style={ui.label}>Example training split</Text>
+              <View style={ui.row}>
+                {[2, 5, 3].map((n, i) => (
+                  <View
+                    key={n}
+                    style={{
+                      flex: n,
+                      height: 7,
+                      borderRadius: 5,
+                      backgroundColor: ['#66a9b8', '#8d81b5', '#cb9070'][i],
+                    }}
+                  />
+                ))}
               </View>
-              <Text style={styles.body}>Next, TrainGPT will generate your calendar, assign points to each session, and unlock your first weekly mission.</Text>
+              <Text style={ui.meta}>Swim 20% · Bike 50% · Run 30%</Text>
+              <Text style={ui.meta}>Your split will vary with your race and training phase.</Text>
             </View>
-          ) : null}
-        </View>
-
-        {error ? <View style={styles.errorBox}><Text style={styles.error}>{error}</Text></View> : null}
-        {!error && success ? <View style={styles.successBox}><Text style={styles.success}>{success}</Text></View> : null}
-
-        <View style={styles.footerActions}>
-          <Pressable onPress={backStep} disabled={stepIndex === 0} style={({ pressed }) => [styles.backButton, stepIndex === 0 && styles.disabledBack, pressed && stepIndex !== 0 && styles.secondaryPressed]}><Text style={styles.backText}>Back</Text></Pressable>
-          <Pressable onPress={continueStep} style={({ pressed }) => [styles.continueButton, pressed && styles.primaryPressed]}><Text style={styles.continueText}>{stepIndex === steps.length - 1 ? 'Generate plan' : 'Continue'}</Text></Pressable>
-        </View>
+          </>
+        ) : null}
+        {step === 'strava' ? (
+          <>
+            {busy || strava.loading ? (
+              <Gradient motion>
+                <ActivityIndicator color="white" />
+                <Text style={ui.hint}>{syncingStrava ? 'Importing activities…' : 'Checking Strava…'}</Text>
+              </Gradient>
+            ) : strava.connected ? (
+              <>
+                <Text style={ui.title}>Strava connected</Text>
+                <Text style={ui.num}>
+                  {strava.activityCount} activities · {strava.totalHours}h
+                </Text>
+                {highlights.map((h, i) => (
+                  <View key={i} style={ui.line}>
+                    <Text style={ui.meta}>{h.label}</Text>
+                    <Text style={ui.num}>{h.value}</Text>
+                    <Text style={ui.meta}>{h.detail}</Text>
+                  </View>
+                ))}
+                {highlights.length ? <Button label="Play highlights" press={() => show(true)} /> : null}
+                <Button white press={() => syncStrava()} label="Refresh Strava data" />
+              </>
+            ) : (
+              ['Start at the right volume', 'Match completed sessions', 'Review your routes and results'].map(
+                (t) => (
+                  <Text key={t} style={[ui.label, ui.line]}>
+                    ✓ {t}
+                  </Text>
+                ),
+              )
+            )}
+          </>
+        ) : null}
+        {step === 'notes' ? (
+          <>
+            <TextInput
+              multiline
+              textAlignVertical="top"
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Travel, pool access, preferred training times…"
+              style={[ui.box, { height: 156 }]}
+            />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {[
+                'Saturday long ride',
+                'Sunday long run',
+                'Weekday mornings',
+                'Limited pool access',
+                'Frequent travel',
+                'Focus on running',
+              ].map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() => change(tags.includes(t) ? tags.filter((v) => v !== t) : [...tags, t])}
+                >
+                  <Text
+                    style={[
+                      ui.tag,
+                      { padding: 12, fontSize: 13, backgroundColor: tags.includes(t) ? C.soft : '#eeefef' },
+                    ]}
+                  >
+                    {tags.includes(t) ? '✓ ' : '+ '}
+                    {t}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
+        {step === 'review' ? (
+          <>
+            <Gradient>
+              <Text style={ui.hint}>
+                {raceDate} · {projectedWeeks} weeks
+              </Text>
+              <Text style={[ui.num, ui.white]}>{raceType}</Text>
+            </Gradient>
+            {[
+              raceType,
+              raceDate,
+              experience,
+              hours + ' hours',
+              stravaReady ? 'Connected' : 'Off',
+              [...tags, notes].filter(Boolean).join(' · ') || 'None',
+            ].map((t, i) => (
+              <Pressable
+                key={i}
+                onPress={() => {
+                  edit(true);
+                  move(i);
+                }}
+                style={[ui.line, ui.row]}
+              >
+                <Text style={ui.meta}>
+                  {['Distance', 'Race date', 'Experience', 'Weekly limit', 'Strava', 'Preferences'][i]}
+                </Text>
+                <Text style={[ui.label, { flex: 1, textAlign: 'right' }]}>{t}</Text>
+                <Feather name="chevron-right" size={16} />
+              </Pressable>
+            ))}
+          </>
+        ) : null}
       </ScrollView>
+      {error ? <Text style={{ color: '#a63d3d' }}>{error}</Text> : null}
+      <Button
+        disabled={busy || !projectedWeeks || (step === 'strava' && strava.loading)}
+        color={step === 'strava' && !strava.connected ? '#cd4308' : undefined}
+        label={
+          step === 'strava' && !strava.connected
+            ? 'Connect with Strava'
+            : step === 'review'
+              ? 'Generate my plan  →'
+              : editing
+                ? 'Save changes'
+                : 'Continue  →'
+        }
+        press={() => {
+          if (step === 'strava') {
+            if (!strava.connected) {
+              connectStrava();
+              return;
+            }
+            allow(true);
+          }
+          forward();
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.pageX, paddingBottom: 132 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  topRowActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  signOutButton: { minHeight: 34, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
-  signOutText: { color: colors.muted, fontSize: 12, fontWeight: '800' },
-  brand: { color: colors.ink, fontSize: 18, fontWeight: '900', letterSpacing: -0.4 },
-  progressText: { color: colors.muted, fontSize: 13, fontWeight: '800' },
-  progressTrack: { marginTop: 18, height: 5, borderRadius: 999, backgroundColor: colors.border, overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: colors.ink, borderRadius: 999 },
-  eyebrow: { marginTop: 30, color: colors.faint, fontSize: 12, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1.6 },
-  title: { marginTop: 12, color: colors.ink, fontSize: 34, lineHeight: 37, fontWeight: '800', letterSpacing: -1.5 },
-  subtitle: { marginTop: 14, color: colors.inkSoft, fontSize: 16, lineHeight: 25, fontWeight: '500' },
-  card: { marginTop: 28, backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 18, ...shadow.card },
-  optionStack: { gap: 10 },
-  largeOption: { minHeight: 74, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 17, paddingVertical: 14, justifyContent: 'center' },
-  largeOptionText: { color: colors.ink, fontSize: 22, fontWeight: '800', letterSpacing: -0.7 },
-  largeOptionMeta: { marginTop: 5, color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
-  optionActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  optionTextActive: { color: colors.surface },
-  pressedOption: { transform: [{ scale: 0.986 }], opacity: 0.9 },
-  label: { marginBottom: 10, color: colors.inkSoft, fontSize: 12, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.2 },
-  input: { minHeight: 56, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, paddingHorizontal: 16, color: colors.ink, fontSize: 17, fontWeight: '700' },
-  textArea: { minHeight: 150, paddingTop: 16, textAlignVertical: 'top', fontWeight: '600' },
-  raceHero: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, padding: 18 },
-  raceHeroLabel: { color: colors.faint, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.2 },
-  raceHeroDate: { marginTop: 8, color: colors.ink, fontSize: 30, lineHeight: 34, fontWeight: '800', letterSpacing: -1.1 },
-  raceHeroDivider: { marginTop: 16, height: 1, backgroundColor: colors.border },
-  phaseRow: { marginTop: 14, gap: 12 },
-  phaseMetric: {},
-  phaseMetricValue: { color: colors.ink, fontSize: 24, fontWeight: '800', letterSpacing: -0.8 },
-  phaseMetricLabel: { marginTop: 3, color: colors.muted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 },
-  phasePill: { alignSelf: 'flex-start', borderRadius: 999, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 8 },
-  phasePillText: { color: colors.inkSoft, fontSize: 12, fontWeight: '800' },
-  calendarCard: { marginTop: 14, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 12 },
-  calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  calendarTitle: { color: colors.ink, fontSize: 15, fontWeight: '800', letterSpacing: -0.3 },
-  monthButton: { width: 36, height: 36, borderRadius: 13, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
-  monthButtonText: { color: colors.ink, fontSize: 25, lineHeight: 28, fontWeight: '800' },
-  weekdayRow: { marginTop: 12, flexDirection: 'row' },
-  weekdayText: { flex: 1, textAlign: 'center', color: colors.faint, fontSize: 10, fontWeight: '900' },
-  calendarGrid: { marginTop: 6, flexDirection: 'row', flexWrap: 'wrap' },
-  dayCell: { width: `${100 / 7}%`, aspectRatio: 1.12, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  dayCellSelected: { backgroundColor: colors.ink },
-  dayCellPressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
-  dayText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
-  dayTextMuted: { color: colors.faint, opacity: 0.5 },
-  dayTextSelected: { color: colors.surface, fontWeight: '900' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  tile: { width: '47.8%', minHeight: 88, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  tileText: { color: colors.ink, fontSize: 25, fontWeight: '900', letterSpacing: -0.8 },
-  tileMeta: { marginTop: 4, color: colors.muted, fontSize: 12, fontWeight: '800' },
-  stravaBox: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 18 },
-  stravaTopRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  stravaLogo: { width: 52, height: 52, borderRadius: radius.md, backgroundColor: '#fc4c02', alignItems: 'center', justifyContent: 'center' },
-  stravaLogoText: { color: colors.surface, fontSize: 24, fontWeight: '900' },
-  stravaHeaderCopy: { flex: 1 },
-  stravaStatus: { color: colors.faint, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1.3 },
-  stravaConnection: { marginTop: 4, color: colors.ink, fontSize: 17, fontWeight: '800', letterSpacing: -0.4 },
-  stravaBig: { marginTop: 18, color: colors.ink, fontSize: 24, lineHeight: 28, fontWeight: '800', letterSpacing: -1 },
-  stravaMeta: { marginTop: 8, color: colors.inkSoft, fontSize: 14, lineHeight: 21, fontWeight: '600' },
-  highlightGrid: { marginTop: 14, gap: 9 },
-  highlightCard: { borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 13 },
-  highlightLabel: { color: colors.faint, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 },
-  highlightValue: { marginTop: 5, color: colors.ink, fontSize: 20, lineHeight: 24, fontWeight: '800', letterSpacing: -0.6 },
-  highlightDetail: { marginTop: 4, color: colors.inkSoft, fontSize: 13, lineHeight: 19, fontWeight: '600' },
-  loadingRow: { marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  loadingText: { color: colors.muted, fontSize: 14, fontWeight: '700' },
-  stravaButton: { marginTop: 18, minHeight: 54, borderRadius: radius.md, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  stravaButtonText: { color: colors.surface, fontSize: 15, fontWeight: '800' },
-  stravaButtonSecondary: { marginTop: 16, minHeight: 50, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  stravaButtonSecondaryText: { color: colors.ink, fontSize: 14, fontWeight: '800' },
-  disabledButton: { opacity: 0.55 },
-  body: { marginTop: 14, color: colors.inkSoft, fontSize: 14, lineHeight: 22, fontWeight: '500' },
-  reviewTitle: { color: colors.ink, fontSize: 30, fontWeight: '800', letterSpacing: -1.1 },
-  reviewGrid: { marginTop: 18, gap: 9 },
-  reviewItem: { borderRadius: radius.md, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, padding: 15 },
-  reviewValue: { color: colors.ink, fontSize: 22, fontWeight: '800' },
-  reviewLabel: { marginTop: 5, color: colors.muted, fontSize: 12, fontWeight: '800' },
-  errorBox: { marginTop: 14, borderRadius: radius.md, backgroundColor: '#fff1f2', borderWidth: 1, borderColor: '#fecdd3', padding: 13 },
-  error: { color: colors.danger, fontWeight: '800', lineHeight: 20 },
-  successBox: { marginTop: 14, borderRadius: radius.md, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: '#bbf7d0', padding: 13 },
-  success: { color: colors.success, fontWeight: '800', lineHeight: 20 },
-  footerActions: { marginTop: 22, flexDirection: 'row', gap: 12 },
-  backButton: { width: 96, minHeight: 54, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  disabledBack: { opacity: 0.45 },
-  backText: { color: colors.muted, fontSize: 15, fontWeight: '900' },
-  continueButton: { flex: 1, minHeight: 54, borderRadius: radius.md, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  primaryPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: '#27272a' },
-  secondaryPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: colors.surfaceMuted },
-  continueText: { color: colors.surface, fontSize: 15, fontWeight: '900' },
-  stravaStatsGrid: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  stravaStatLarge: { width: '48%', borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, padding: 14 },
-  stravaStat: { flex: 1, minWidth: '30%', borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, padding: 13 },
-  stravaStatValue: { color: colors.ink, fontSize: 25, fontWeight: '800' },
-  stravaStatValueSmall: { color: colors.ink, fontSize: 21, fontWeight: '800' },
-  stravaStatLabel: { marginTop: 5, color: colors.muted, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 },
-});

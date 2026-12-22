@@ -42,3 +42,19 @@ test('GPS coordinates, missing, truncated and stationary routes',()=>{
 assert.deepEqual(decodeRouteCoordinates('_p~iF~ps|U_ulLnnqC'),[[38.5,-120.2],[40.7,-120.95]])
 for(const s of ['','_p~i','????'])assert.equal(decodeRouteCoordinates(s),null)
 })
+
+const {focus,breakdown}=require('../src/utils/workout.ts')
+test('swim prescription separates inline headers and retains distance sets',()=>{
+  const session={sport:'Swim',title:'Swim Technique',structured_workout:'Workout Title: Swim Technique Improvement\nWarmup: - 5 min easy freestyle Main Set: - 15 min drill work\n- Drills: 1-arm swim\n- 5x50m relaxed swim, 20s rest Cooldown: - 5 min gentle backstroke'}
+  const parts=breakdown(session)
+  assert.deepEqual(parts.map(p=>p.name),['Warmup','Main Set','Drills','Cooldown'])
+  assert.equal(parts[1].amount,'15 min')
+  assert.match(parts[2].body,/5x50m relaxed swim, 20s rest/)
+  assert.match(focus(session),/breathing/)
+})
+test('preserves explicit purpose separately and never invents workout blocks',()=>{
+  assert.deepEqual(breakdown(x),[])
+  const session={...x,details:'Purpose: Build aerobic endurance.\nMain Set: 40 min easy\nCoach note: old note'}
+  assert.equal(focus(session),'Build aerobic endurance.')
+  assert.deepEqual(breakdown(session),[{name:'Main Set',amount:'40 min',body:'easy'}])
+})

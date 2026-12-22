@@ -1,19 +1,13 @@
+import { useAuth } from '../auth/AuthProvider';
+import { sportColor as palette } from './Coast';
 import { useState } from 'react';
 import { Text, Pressable, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { ranges, period, shift, sum, measure, type Entry } from '../utils/history';
+import { ranges, period, shift, sum, measure as display, type Entry } from '../utils/history';
 import { parseDate, formatDay, cleanTitle } from '../utils/training';
 import type { RootTabParamList } from '../types';
-import { C, ui, Panel, Gradient, Track } from './TrainingUI';
-const palette: Record<string, string> = {
-  Run: '#ad9bff',
-  Bike: '#678bff',
-  Swim: '#62daca',
-  Strength: '#ffa87d',
-  Brick: '#e384c8',
-  Session: '#abaeba',
-};
+import { C, ui, Panel, Track } from './TrainingUI';
 export function Switch({
   labels,
   index,
@@ -48,6 +42,9 @@ export function Switch({
   );
 }
 export function Volume({ today, log }: { today: string; log: Entry[] }) {
+  const km = useAuth().user?.user_metadata?.distance_unit === 'km';
+  const measure = (rows: Entry[], k: number) =>
+    km && k === 1 && display(rows, k) !== '—' ? (sum(rows, 1) / 1000).toFixed(1) + ' km' : display(rows, k);
   const nav = useNavigation<NavigationProp<RootTabParamList>>();
   const [range, setRange] = useState(0),
     [offset, setOffset] = useState(0),
@@ -105,14 +102,14 @@ export function Volume({ today, log }: { today: string; log: Entry[] }) {
           <Feather name="chevron-right" size={22} color={offset ? C.ink : '#c4c4cc'} />
         </Pressable>
       </View>
-      <Gradient>
+      <View style={{ gap: 16 }}>
         <View style={ui.spread}>
-          <Text style={[ui.head, ui.white]}>{measure(rows, metric)}</Text>
+          <Text style={[ui.head, { flexShrink: 1 }]}>{measure(rows, metric)}</Text>
           <Pressable onPress={() => filter('')}>
             <Text style={ui.tag}>{sport ? sport + ' ×' : 'All sports'}</Text>
           </Pressable>
         </View>
-        <Text style={ui.hint}>
+        <Text style={ui.meta}>
           {base && measure(rows, metric) !== '—'
             ? (total > base ? '+' : '') + Math.round((total / base - 1) * 100) + '% · '
             : ''}
@@ -129,24 +126,24 @@ export function Volume({ today, log }: { today: string; log: Entry[] }) {
               <View
                 style={{
                   width: '100%',
-                  height: 117,
+                  height: 156,
                   borderRadius: 5,
                   overflow: 'hidden',
                   justifyContent: 'flex-end',
-                  backgroundColor: '#ffffff0e',
+                  backgroundColor: '#f3f4f5',
                 }}
               >
                 {groups.map((s) => (
                   <View
                     key={s}
                     style={{
-                      height: (117 * sum(by(b, s), metric)) / max,
+                      height: (156 * sum(by(b, s), metric)) / max,
                       backgroundColor: palette[s] || '#ccc',
                     }}
                   />
                 ))}
               </View>
-              <Text style={[ui.hint, { fontSize: 10 }]}>
+              <Text style={[ui.meta, { fontSize: 10 }]}>
                 {range === 0
                   ? formatDay(cuts[i])[0]
                   : range === 3
@@ -157,19 +154,22 @@ export function Volume({ today, log }: { today: string; log: Entry[] }) {
           ))}
         </View>
         <Pressable onPress={() => open(-1)} style={ui.spread}>
-          <Text style={ui.hint}>{rows.length ? 'View sessions →' : 'No activities in this period'}</Text>
-          <Text style={ui.hint}>{measure(rows, 2)}</Text>
+          <Text style={ui.meta}>{rows.length ? 'View sessions →' : 'No activities in this period'}</Text>
+          <Text style={ui.meta}>{measure(rows, 2)}</Text>
         </Pressable>
-      </Gradient>
+      </View>
       <Switch labels={['Time', 'Distance', 'Sessions']} index={metric} pick={setMetric} />
-      <Text style={ui.title}>By sport</Text>
+      <View style={ui.spread}>
+        <Text style={ui.title}>Training breakdown</Text>
+        <Text style={ui.meta}>Tap to filter</Text>
+      </View>
       {groups.map((s) => {
         const subset = by(all, s);
         return (
           <Pressable
             key={s}
             onPress={() => filter(s === sport ? '' : s)}
-            style={[ui.box, { borderColor: s === sport ? C.accent : C.line }]}
+            style={[ui.line, { gap: 10, opacity: sport && s !== sport ? 0.48 : 1 }]}
           >
             <View style={ui.spread}>
               <Text style={ui.label}>
@@ -181,6 +181,14 @@ export function Volume({ today, log }: { today: string; log: Entry[] }) {
           </Pressable>
         );
       })}
+      <Text style={ui.title}>Period totals</Text>
+      <View style={ui.spread}>
+        {[0, 1, 2].map((i) => (
+          <Text key={i} style={[ui.label, { flexShrink: 1 }]}>
+            {measure(rows, i)}
+          </Text>
+        ))}
+      </View>
       {all.some((e) => e.estimated) ? (
         <Text style={ui.meta}>
           Manual completions use the planned duration. Distance includes recorded data only.

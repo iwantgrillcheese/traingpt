@@ -1,37 +1,28 @@
+import { Art } from './Coast';
 import React from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  StyleSheet,
-  ScrollView,
-  RefreshControl,
-  ActivityIndicator,
-  Modal,
-} from 'react-native';
+import { View, Text, Pressable, StyleSheet, ScrollView, Modal } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import { LinearGradient } from 'expo-linear-gradient';
 export const C = {
   ink: '#101114',
-  paper: '#fbfbfa',
-  gray: '#666773',
-  line: '#e7e5df',
-  accent: '#5947d0',
-  violet: '#7163ef',
-  soft: '#f1efff',
+  paper: '#fcfcfb',
+  gray: '#71757d',
+  line: '#e6e7e8',
+  accent: '#456780',
+  violet: '#63839e',
+  soft: '#edf3f7',
   orange: '#b74613',
 };
 export const ui = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   spread: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  head: { fontWeight: '800', letterSpacing: -1.6, fontSize: 34, color: C.ink },
-  title: { fontWeight: '700', fontSize: 18, letterSpacing: -0.55, color: C.ink },
-  label: { fontWeight: '700', fontSize: 15, letterSpacing: -0.25, color: C.ink },
+  head: { fontWeight: '600', letterSpacing: -1.6, fontSize: 32, color: C.ink },
+  title: { fontWeight: '500', fontSize: 18, letterSpacing: -0.55, color: C.ink },
+  label: { fontWeight: '500', fontSize: 15, letterSpacing: -0.25, color: C.ink },
   meta: { color: C.gray, fontSize: 13, lineHeight: 18 },
   tag: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '500',
     color: C.accent,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -57,13 +48,13 @@ export const ui = StyleSheet.create({
     borderRadius: 12,
     textTransform: 'uppercase',
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: '500',
     paddingVertical: 15,
     textAlign: 'center',
   },
   hint: { color: '#cfceda', fontSize: 13, lineHeight: 19 },
   white: { color: 'white' },
-  num: { fontSize: 19, fontWeight: '700', letterSpacing: -0.7, fontVariant: ['tabular-nums'], color: C.ink },
+  num: { fontSize: 19, fontWeight: '500', letterSpacing: -0.7, fontVariant: ['tabular-nums'], color: C.ink },
   screen: { flex: 1, backgroundColor: C.paper },
   button: {
     minHeight: 46,
@@ -73,17 +64,12 @@ export const ui = StyleSheet.create({
     backgroundColor: C.ink,
   },
 });
-export function Gradient({ children }: { children: React.ReactNode }) {
+export function Gradient({ children, motion }: { children: React.ReactNode; motion?: boolean }) {
   return (
-    <LinearGradient
-      colors={['#5b449c', '#242038', C.ink, C.ink]}
-      locations={[0, 0.27, 0.56, 1]}
-      start={{ x: 1, y: 0 }}
-      end={{ x: 0.25, y: 0.85 }}
-      style={ui.dark}
-    >
+    <View style={ui.dark}>
+      <Art motion={motion} />
       {children}
-    </LinearGradient>
+    </View>
   );
 }
 export function Track({ ratio, color = C.violet }: { ratio: number; color?: string }) {

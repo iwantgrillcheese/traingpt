@@ -1,9 +1,14 @@
-import { useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { shift } from '../utils/history';
+import { getSessionPriority } from '../utils/sessionPoints';
+import { formatDay } from '../utils/training';
+import { Alert } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
 import { Text, View, Pressable } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { useTraining } from '../lib/useTraining';
 import { Page } from '../components/TrainingPage';
-import { ui, Gradient, Track, C } from '../components/TrainingUI';
+import { ui, Gradient, Track } from '../components/TrainingUI';
 import { Switch, Volume } from '../components/Volume';
 import { WorkoutRow } from './ScheduleScreen';
 import { sessionIsComplete } from '../utils/sessionCompletion';
@@ -86,7 +91,17 @@ export function ProgressScreen() {
       (session) => !session.training_paused && new Date(`${session.date}T00:00:00`) <= today,
     );
     const doneToDate = plannedToDate.filter((session) => sessionIsComplete(session, completed));
-    const hasTrainingData = plannedToDate.length > 0 || sessions.length > 0;
+    const hasTrainingData = doneToDate.filter((s) => normalizeSport(s.sport) !== 'Rest').length >= 3;
+    const recent = plannedToDate.filter(
+      (s) => s.date >= shift(m.today, -27) && normalizeSport(s.sport) !== 'Rest',
+    );
+    const key = recent.filter((s) => getSessionPriority(s) === 'key');
+    const count = (rows: typeof recent) => rows.filter((s) => sessionIsComplete(s, completed)).length;
+    const factors: [string, number, number][] = [
+      ['Key sessions', count(key), key.length],
+      ['Plan adherence', count(recent), recent.length],
+      ['Training points', getEarnedPoints(recent, completed), getTotalAvailablePoints(recent)],
+    ];
     const planAdherence = plannedToDate.length
       ? Math.round((doneToDate.length / plannedToDate.length) * 100)
       : 0;
@@ -152,6 +167,7 @@ export function ProgressScreen() {
 
     return {
       score,
+      factors,
       label: scoreLabel(score, hasTrainingData),
       headline: headline(score, hasTrainingData),
       weeklyPercent,
@@ -170,6 +186,42 @@ export function ProgressScreen() {
   }, [completed, sessions, stats.adherence, stats.planned, m.today]);
 
   const r = readiness;
+  const [trend, history] = useState<[string, number][]>([]);
+  useEffect(() => {
+    const id = m.plan?.id;
+    if (!id || !r.hasTrainingData || m.loading || m.error) {
+      history([]);
+      return;
+    }
+    let active = true;
+    const key = 'readiness:' + id;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!active) return;
+        const old: Record<string, number> = JSON.parse(raw || '{}');
+        old[m.today] = r.score;
+        const rows = Object.entries(old)
+          .filter(([d, n]) => d >= shift(m.today, -27) && d <= m.today && Number.isFinite(n))
+          .sort();
+        history(rows);
+        return AsyncStorage.setItem(key, JSON.stringify(Object.fromEntries(rows)));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [m.plan?.id, m.today, r.score, r.hasTrainingData, m.loading, m.error]);
+  const path = trend
+    .map(
+      ([d, n], i) =>
+        (i ? 'L' : 'M') +
+        (((Date.parse(d) - Date.parse(trend[0][0])) / 86400000) * 310) /
+          Math.max(1, (Date.parse(m.today) - Date.parse(trend[0][0])) / 86400000) +
+        ' ' +
+        (102 - n),
+    )
+    .join(' ');
+
   return (
     <Page model={m}>
       <Text style={ui.head}>{tab ? 'Volume' : 'Readiness'}</Text>
@@ -179,6 +231,18 @@ export function ProgressScreen() {
       ) : (
         <>
           <Gradient>
+            <Pressable
+              style={ui.spread}
+              onPress={() =>
+                Alert.alert(
+                  'Race readiness',
+                  'Your score combines weekly and overall workout points, plan adherence and streaks. It measures preparation for your race. It does not estimate physical recovery or finish time.',
+                )
+              }
+            >
+              <Text style={ui.hint}>Race readiness</Text>
+              <Text style={ui.hint}>How it works ⓘ</Text>
+            </Pressable>
             <View style={ui.row}>
               <View style={{ height: 118, width: 118, alignItems: 'center', justifyContent: 'center' }}>
                 <Svg width={118} height={118} style={{ position: 'absolute' }}>
@@ -187,11 +251,11 @@ export function ProgressScreen() {
                     cx={59}
                     cy={59}
                     r={51}
-                    stroke="#ab9aff"
+                    stroke="#c3dbee"
                     strokeWidth={8}
                     fill="none"
                     strokeDasharray={[320.44, 320.44]}
-                    strokeDashoffset={320.44 * (1 - r.score / 100)}
+                    strokeDashoffset={320.44 * (1 - (r.hasTrainingData ? r.score : 0) / 100)}
                     strokeLinecap="round"
                     rotation={-90}
                     origin="59,59"
@@ -202,7 +266,11 @@ export function ProgressScreen() {
               </View>
               <View style={{ flex: 1, gap: 7 }}>
                 <Text style={[ui.title, ui.white]}>{r.label}</Text>
-                <Text style={ui.hint}>Based on workout points, consistency and plan completion.</Text>
+                <Text style={ui.hint}>
+                  {r.hasTrainingData
+                    ? 'Based on workout points, consistency and plan completion.'
+                    : 'Complete three scheduled workouts to establish a baseline.'}
+                </Text>
               </View>
             </View>
             <View style={ui.spread}>
@@ -213,16 +281,40 @@ export function ProgressScreen() {
             </View>
             <Track ratio={r.weeklyPercent / 100} />
           </Gradient>
-          <View style={ui.row}>
-            {['Adherence', 'Streak'].map((s, i) => (
-              <View style={[ui.box, { flex: 1 }]} key={s}>
-                <Text style={ui.meta}>{s}</Text>
-                <Text style={ui.num}>
-                  {i ? r.currentSessionStreak + ' sessions' : r.weeklyAdherence + '%'}
+          <View style={[ui.line, { gap: 12 }]}>
+            <Text style={ui.title}>Readiness trend</Text>
+            {trend.length >= 2 ? (
+              <>
+                <Svg width="100%" height={108} viewBox="-4 -2 318 108" preserveAspectRatio="none">
+                  <Path d="M0 20H310 M0 52H310 M0 84H310" stroke="#e5e7eb" />
+                  <Path d={path} stroke="#577898" strokeWidth={2.5} fill="none" />
+                  <Circle cx={310} cy={102 - r.score} r={4} fill="#577898" />
+                </Svg>
+                <View style={ui.spread}>
+                  <Text style={ui.meta}>{formatDay(trend[0][0])}</Text>
+                  <Text style={ui.meta}>
+                    Today · {r.score - trend[0][1] >= 0 ? '+' : ''}
+                    {r.score - trend[0][1]} pts
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <Text style={ui.meta}>Daily scores will appear here as you check in on this device.</Text>
+            )}
+          </View>
+          <Text style={ui.title}>Last 4 weeks</Text>
+          {r.factors.map(([name, n, total]) => (
+            <View key={name} style={{ gap: 9 }}>
+              <View style={ui.spread}>
+                <Text style={ui.label}>{name}</Text>
+                <Text style={ui.meta}>
+                  {n} / {total}
                 </Text>
               </View>
-            ))}
-          </View>
+              <Track ratio={n / total} />
+            </View>
+          ))}
+          <Text style={[ui.meta, ui.line]}>Current streak · {r.currentSessionStreak} sessions</Text>
           {r.nextBest ? (
             <View>
               <Text style={ui.title}>Next priority</Text>

@@ -1,3 +1,4 @@
+import { updateReminders } from './reminders';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Alert, AppState } from 'react-native';
@@ -144,6 +145,9 @@ export function useTraining() {
     () => trainingLog(sessions, state.completed, unmatched),
     [sessions, state.completed, unmatched],
   );
+  useEffect(() => {
+    if (id && !loading && !error) updateReminders(id, sessions, state.completed).catch(() => {});
+  }, [id, sessions, state.completed, error, loading]);
   const selectedSession = sessions.find((x) => x.id === selected) ?? null;
   const save = async (x: SessionRow, skip = false) => {
     if (writing.current || !id || x.stravaActivity || x.strava_id || x.training_paused)

@@ -1,9 +1,15 @@
+import { preference, updateReminders } from '../lib/reminders';
+import { useTraining } from '../lib/useTraining';
+import { Button, Art } from '../components/Coast';
+import { ui, C, Panel, Gradient } from '../components/TrainingUI';
+import { DeviceEventEmitter, TextInput, Switch, Linking, Share } from 'react-native';
+import Feather from '@expo/vector-icons/Feather';
+import { Highlights } from '../components/PlanGenerationExperience';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { colors, radius, shadow, spacing } from '../design/theme';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../lib/supabase';
 import { apiFetch } from '../lib/api';
@@ -58,8 +64,11 @@ export function GearScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [strava, setStrava] = useState<StravaState>(emptyStravaState);
 
+  const [unavailable, fail] = useState(false),
+    [highlights, stats] = useState<{ label: string; value: string; detail: string }[]>([]),
+    [play, animate] = useState(false);
   const isOwner = user?.email?.toLowerCase() === 'me@cameronmcdiarmid.com';
-  const stravaReady = strava.connected || strava.activityCount > 0;
+  const stravaReady = strava.connected;
 
   const loadStrava = useCallback(async () => {
     if (!user?.id) return;
@@ -72,8 +81,10 @@ export function GearScreen() {
 
       const activityCount = Number(payload.activityCount ?? payload.recentActivityCount ?? 0);
 
+      fail(false);
+      stats(Array.isArray(payload.highlights) ? payload.highlights.slice(0, 5) : []);
       setStrava({
-        connected: Boolean(payload.connected) || activityCount > 0,
+        connected: Boolean(payload.connected),
         athleteId: payload.athleteId ? String(payload.athleteId) : null,
         activityCount,
         totalHours: Number(payload.totalHours ?? 0),
@@ -84,6 +95,7 @@ export function GearScreen() {
       });
     } catch (error) {
       console.error('[Settings] load Strava status failed', error);
+      fail(true);
       setStrava(emptyStravaState);
     } finally {
       setLoadingStrava(false);
@@ -103,7 +115,10 @@ export function GearScreen() {
   const clearPlanData = async () => {
     if (!user?.id) throw new Error('No signed-in user.');
 
-    const { error: completedError } = await supabase.from('completed_sessions').delete().eq('user_id', user.id);
+    const { error: completedError } = await supabase
+      .from('completed_sessions')
+      .delete()
+      .eq('user_id', user.id);
     if (completedError) throw completedError;
 
     const { error: sessionsError } = await supabase.from('sessions').delete().eq('user_id', user.id);
@@ -116,7 +131,10 @@ export function GearScreen() {
   const clearStravaData = async () => {
     if (!user?.id) throw new Error('No signed-in user.');
 
-    const { error: activitiesError } = await supabase.from('strava_activities').delete().eq('user_id', user.id);
+    const { error: activitiesError } = await supabase
+      .from('strava_activities')
+      .delete()
+      .eq('user_id', user.id);
     if (activitiesError) throw activitiesError;
 
     const { error: profileError } = await supabase
@@ -143,7 +161,8 @@ export function GearScreen() {
         body: JSON.stringify({ appRedirect }),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload?.url) throw new Error(payload?.error || 'Could not start Strava connection.');
+      if (!response.ok || !payload?.url)
+        throw new Error(payload?.error || 'Could not start Strava connection.');
 
       const result = await WebBrowser.openAuthSessionAsync(payload.url, appRedirect);
       if (result.type === 'success') {
@@ -157,7 +176,10 @@ export function GearScreen() {
       }
     } catch (error) {
       console.error('[Settings] Strava connect failed', error);
-      Alert.alert('Strava connection failed', error instanceof Error ? error.message : 'Could not connect Strava right now.');
+      Alert.alert(
+        'Strava connection failed',
+        error instanceof Error ? error.message : 'Could not connect Strava right now.',
+      );
     } finally {
       setConnectingStrava(false);
     }
@@ -171,7 +193,7 @@ export function GearScreen() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload?.error || 'Strava sync failed.');
       await loadStrava();
-      Alert.alert('Strava synced', `${payload.inserted ?? 0} new activities imported.`);
+      animate(true);
     } catch (error) {
       console.error('[Settings] Strava sync failed', error);
       Alert.alert('Sync failed', error instanceof Error ? error.message : 'Could not sync Strava right now.');
@@ -205,7 +227,7 @@ export function GearScreen() {
             }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -224,7 +246,8 @@ export function GearScreen() {
             setResettingPlan(true);
             try {
               await clearPlanData();
-              Alert.alert('Plan reset', 'Restart the app to build a new training plan.');
+              await updateReminders(user.id, [], []).catch(() => {});
+              DeviceEventEmitter.emit('trainingPlanCleared');
             } catch (error) {
               console.error('[Settings] reset plan failed', error);
               Alert.alert('Reset failed', 'Could not reset your plan yet. Try again in a moment.');
@@ -233,7 +256,7 @@ export function GearScreen() {
             }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -254,7 +277,8 @@ export function GearScreen() {
               await clearPlanData();
               await clearStravaData();
               await loadStrava();
-              Alert.alert('All app data reset', 'Sign out and back in, or restart the app, for a completely clean onboarding experience.');
+              await updateReminders(user.id, [], []).catch(() => {});
+              DeviceEventEmitter.emit('trainingPlanCleared');
             } catch (error) {
               console.error('[Settings] reset all data failed', error);
               Alert.alert('Reset failed', 'Could not reset all app data yet. Try again in a moment.');
@@ -263,138 +287,338 @@ export function GearScreen() {
             }
           },
         },
-      ]
+      ],
     );
   };
 
+  const m = useTraining(),
+    meta = user?.user_metadata || {},
+    km = meta.distance_unit === 'km';
+  const [screen, open] = useState(''),
+    [saving, save] = useState(false),
+    [name, setName] = useState(String(meta.full_name || '')),
+    [password, pass] = useState(''),
+    [remind, time] = useState('');
+  const [prefs, change] = useState<Record<string, string>>(meta.training_defaults || {});
+  useEffect(() => {
+    if (user?.id)
+      preference(user.id)
+        .then(time)
+        .catch(() => {});
+  }, [user?.id]);
+  const close = () => {
+    open('');
+    pass('');
+    animate(false);
+  };
+  const update = async (data: Record<string, unknown>, pwd?: string) => {
+    save(true);
+    try {
+      const { error } = await supabase.auth.updateUser(pwd ? { password: pwd } : { data });
+      if (error) throw error;
+      close();
+    } catch (e) {
+      Alert.alert('Could not save', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      save(false);
+    }
+  };
+  const schedule = async (t: string) => {
+    if (!user || saving) return;
+    save(true);
+    try {
+      await updateReminders(user.id, m.sessions, m.completed, t);
+      time(t);
+    } catch (e) {
+      Alert.alert('Unable to schedule reminders', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      save(false);
+    }
+  };
+  const row = (
+    icon: keyof typeof Feather.glyphMap,
+    label: string,
+    action: () => void = () => open(label),
+    value = '',
+    danger = false,
+  ) => (
+    <Pressable key={label} style={[ui.row, { minHeight: 54, gap: 13 }]} onPress={action}>
+      <Feather name={icon} size={19} color={danger ? '#ab4141' : '#494f58'} />
+      <View style={[ui.line, ui.row, { flex: 1, minHeight: 54 }]}>
+        <Text style={[ui.label, { flex: 1, fontWeight: '400', color: danger ? '#ab4141' : C.ink }]}>
+          {label}
+        </Text>
+        <Text style={[ui.meta, { color: value === 'Connected' ? '#41755f' : C.gray }]}>{value}</Text>
+        <Feather name="chevron-right" size={15} color="#abb0b7" />
+      </View>
+    </Pressable>
+  );
+  const group = (title: string, items: React.ReactNode) => (
+    <View style={{ gap: 8 }}>
+      <Text style={ui.meta}>{title}</Text>
+      <View style={[ui.box, { paddingVertical: 0, gap: 0, overflow: 'hidden' }]}>{items}</View>
+    </View>
+  );
+  const full = String(meta.full_name || meta.name || 'Athlete profile');
+  const active = syncingStrava || connectingStrava || disconnectingStrava || loadingStrava;
+  const field = (key: string, placeholder: string) => (
+    <View key={key} style={{ gap: 6 }}>
+      <Text style={ui.meta}>{key}</Text>
+      <TextInput
+        placeholder={placeholder}
+        style={ui.box}
+        value={String(prefs[key] || '')}
+        onChangeText={(v) => change({ ...prefs, [key]: v })}
+      />
+    </View>
+  );
+  const highlightsList = highlights.length
+    ? highlights
+    : strava.activityCount
+      ? [
+          {
+            label: 'Activities imported',
+            value: String(strava.activityCount),
+            detail: strava.totalHours + ' hours of training',
+          },
+        ]
+      : [];
+  if (play && highlightsList.length)
+    return <Highlights items={highlightsList} finish={() => animate(false)} />;
   return (
     <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 18 }]}
-      showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
+      style={{ backgroundColor: '#f7f7f6' }}
+      contentContainerStyle={{ padding: 20, paddingTop: insets.top + 16, paddingBottom: 50, gap: 21 }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => {
+            refresh();
+            m.refresh();
+          }}
+        />
+      }
     >
-      <Text style={styles.title}>Settings</Text>
-
-      <View style={styles.profileCard}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{user?.email?.slice(0, 1).toUpperCase() ?? 'T'}</Text>
+      <Text style={[ui.title, { fontSize: 21, fontWeight: '700', letterSpacing: -1.1 }]}>TrainGPT</Text>
+      <Text style={ui.head}>Settings</Text>
+      <Pressable style={[ui.row, { gap: 15 }]} onPress={() => open('Profile')}>
+        <View
+          style={{
+            width: 61,
+            height: 61,
+            borderRadius: 32,
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+          }}
+        >
+          <Art small />
+          <Text style={[ui.num, ui.white]}>
+            {full
+              .split(' ')
+              .slice(0, 2)
+              .map((s) => s[0])
+              .join('')
+              .toUpperCase()}
+          </Text>
         </View>
-        <View style={styles.profileCopy}>
-          <Text style={styles.profileName}>TrainGPT athlete</Text>
-          <Text style={styles.profileEmail}>{user?.email ?? 'Signed in'}</Text>
+        <View style={{ flex: 1, gap: 5 }}>
+          <Text style={ui.title}>{full}</Text>
+          <Text style={ui.meta}>View and edit profile</Text>
         </View>
-      </View>
-
-      <View style={styles.stravaCard}>
-        <View style={styles.stravaHeader}>
-          <View>
-            <Text style={styles.sectionKicker}>Connected account</Text>
-            <Text style={styles.sectionTitle}>Strava</Text>
-          </View>
-          <Text style={[styles.statusPill, stravaReady ? styles.connectedPill : styles.disconnectedPill]}>{stravaReady ? 'Connected' : 'Not connected'}</Text>
-        </View>
-
-        {loadingStrava ? (
-          <View style={styles.loadingRow}><ActivityIndicator /><Text style={styles.loadingCopy}>Checking Strava…</Text></View>
-        ) : (
-          <>
-            <Text style={styles.sectionText}>{stravaReady ? `${strava.activityCount} ${strava.activityCount === 1 ? 'activity' : 'activities'} synced.${strava.latestActivityDate ? ' ' + formatLatestActivity(strava.latestActivityDate) + '.' : ''}` : 'Connect Strava to import completed activities and match them to your training plan.'}</Text>
-            <View style={styles.stravaStatsRow}>
-              <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.activityCount}</Text><Text style={styles.stravaStatLabel}>Activities</Text></View>
-              <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.totalHours}</Text><Text style={styles.stravaStatLabel}>Hours</Text></View>
-            </View>
-            <View style={styles.stravaStatsRow}>
-              <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.runCount}</Text><Text style={styles.stravaStatLabel}>Runs</Text></View>
-              <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.bikeCount}</Text><Text style={styles.stravaStatLabel}>Rides</Text></View>
-              <View style={styles.stravaStat}><Text style={styles.stravaStatValue}>{strava.swimCount}</Text><Text style={styles.stravaStatLabel}>Swims</Text></View>
-            </View>
-            {stravaReady ? (
-              <View style={styles.actionStack}>
-                <Pressable onPress={syncStrava} disabled={syncingStrava} style={({ pressed }) => [styles.primaryAction, syncingStrava && styles.disabledButton, pressed && styles.primaryPressed]}>
-                  <Text style={styles.primaryActionText}>{syncingStrava ? 'Syncing…' : 'Sync Strava now'}</Text>
-                </Pressable>
-                <Pressable onPress={disconnectStrava} disabled={disconnectingStrava} style={({ pressed }) => [styles.secondaryAction, disconnectingStrava && styles.disabledButton, pressed && styles.secondaryPressed]}>
-                  <Text style={styles.secondaryActionText}>{disconnectingStrava ? 'Disconnecting…' : 'Disconnect Strava'}</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable onPress={connectStrava} disabled={connectingStrava} style={({ pressed }) => [styles.primaryAction, connectingStrava && styles.disabledButton, pressed && styles.primaryPressed]}>
-                <Text style={styles.primaryActionText}>{connectingStrava ? 'Connecting…' : 'Connect Strava'}</Text>
-              </Pressable>
-            )}
-          </>
-        )}
-      </View>
-
-      <View style={styles.sectionCard}>
-        <Text style={styles.sectionKicker}>Plan controls</Text>
-        <Text style={styles.sectionTitle}>Start over</Text>
-        <Text style={styles.sectionText}>Clear your current plan and build a new one when your race, schedule, or goals change.</Text>
-        <Pressable onPress={resetTrainingPlan} disabled={resettingPlan} style={({ pressed }) => [styles.dangerButton, resettingPlan && styles.disabledButton, pressed && styles.dangerPressed]}>
-          <Text style={styles.dangerButtonText}>{resettingPlan ? 'Resetting…' : 'Reset training plan'}</Text>
-        </Pressable>
-      </View>
-
-      {isOwner ? (
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionKicker}>Clean slate</Text>
-          <Text style={styles.sectionTitle}>Reset all app data</Text>
-          <Text style={styles.sectionText}>Use this for a blank test account experience. It clears your plan, completions, synced Strava activities, and Strava connection.</Text>
-          <Pressable onPress={resetAllAppData} disabled={resettingAllData} style={({ pressed }) => [styles.dangerButtonStrong, resettingAllData && styles.disabledButton, pressed && styles.dangerStrongPressed]}>
-            <Text style={styles.dangerButtonStrongText}>{resettingAllData ? 'Resetting all…' : 'Reset all app data'}</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      <Pressable onPress={signOut} style={({ pressed }) => [styles.signOutButton, pressed && styles.primaryPressed]}>
-        <Text style={styles.signOutText}>Sign out</Text>
+        <Feather name="chevron-right" size={17} />
       </Pressable>
+      <Pressable onPress={() => open('Training plan')}>
+        <Gradient>
+          <Text style={ui.hint}>{m.paused ? 'Training paused' : 'Current training plan'}</Text>
+          <Text style={[ui.num, ui.white]}>{m.plan?.race_type || 'Training plan'} ›</Text>
+          {m.plan?.race_date ? <Text style={ui.hint}>{m.plan.race_date}</Text> : null}
+        </Gradient>
+      </Pressable>
+      {group('Training', [
+        row('sliders', 'Training preferences'),
+        row('activity', 'Training zones'),
+        row('compass', 'Units of measurement', undefined, km ? 'Kilometers' : 'Miles'),
+      ])}
+      {group(
+        'Connections',
+        row(
+          'link',
+          'Strava',
+          undefined,
+          loadingStrava ? 'Checking…' : unavailable ? 'Retry' : stravaReady ? 'Connected' : 'Connect',
+        ),
+      )}
+      {group('Preferences', [
+        row('bell', 'Notifications', undefined, remind || 'Off'),
+        row('lock', 'Privacy & data'),
+      ])}
+      {group('Account', [
+        row('user', 'Account details', () => open('Profile')),
+        row('help-circle', 'Help & support'),
+      ])}
+      <Button
+        white
+        label="Sign out"
+        press={() =>
+          Alert.alert('Sign out?', 'Your account and training history will stay saved.', [
+            { text: 'Cancel' },
+            { text: 'Sign out', onPress: signOut },
+          ])
+        }
+      />
+      {screen ? (
+        <Panel title={screen} close={close}>
+          {screen === 'Profile' ? (
+            <>
+              <Text style={ui.meta}>{user?.email}</Text>
+              <TextInput style={ui.box} value={name} onChangeText={setName} placeholder="Name" />
+              <Button
+                label="Save name"
+                disabled={!name.trim() || saving}
+                press={() => update({ full_name: name.trim() })}
+              />
+              <TextInput
+                style={ui.box}
+                secureTextEntry
+                value={password}
+                onChangeText={pass}
+                placeholder="New password"
+                textContentType="newPassword"
+              />
+              <Button
+                label="Update password"
+                disabled={!password || saving}
+                press={() => update({}, password)}
+              />
+            </>
+          ) : null}
+          {screen === 'Training plan' ? (
+            <>
+              <Gradient>
+                <Text style={[ui.title, ui.white]}>{m.plan?.race_type}</Text>
+                <Text style={ui.hint}>{m.plan?.race_date}</Text>
+              </Gradient>
+              {row('sliders', 'Training preferences')}
+              {row('calendar', 'Manage training on the web', () =>
+                Linking.openURL('https://traingpt.co/schedule'),
+              )}
+              {row('refresh-ccw', 'Reset training plan', resetTrainingPlan, '', true)}
+            </>
+          ) : null}
+          {screen === 'Strava' ? (
+            <>
+              <Text style={[ui.head, { color: '#df480a' }]}>Strava</Text>
+              {active ? (
+                <ActivityIndicator />
+              ) : unavailable ? (
+                <Button label="Check connection again" press={loadStrava} />
+              ) : stravaReady ? (
+                <>
+                  <Text style={ui.title}>
+                    {strava.activityCount} activities · {strava.totalHours}h
+                  </Text>
+                  <Text style={ui.meta}>{formatLatestActivity(strava.latestActivityDate)}</Text>
+                  <Button label="Sync now" press={syncStrava} />
+                  {highlightsList.length ? (
+                    <Button white label="Replay highlights" press={() => animate(true)} />
+                  ) : (
+                    <Text style={ui.meta}>No recent activities to show.</Text>
+                  )}
+                  {row('link-2', 'Disconnect Strava', disconnectStrava, '', true)}
+                </>
+              ) : (
+                <Button label="Connect with Strava" color="#cc4104" press={connectStrava} />
+              )}
+            </>
+          ) : null}
+          {screen === 'Units of measurement' ? (
+            <>
+              <Text style={ui.meta}>
+                Distance and pace for recorded runs, rides and volume. Swimming stays in meters.
+              </Text>
+              {['Miles', 'Kilometers'].map((v, i) =>
+                row(km === Boolean(i) ? 'check-circle' : 'circle', v, () =>
+                  update({ distance_unit: i ? 'km' : 'mi' }),
+                ),
+              )}
+            </>
+          ) : null}
+          {screen === 'Notifications' ? (
+            <>
+              <View style={ui.spread}>
+                <Text style={ui.label}>Workout reminders</Text>
+                <Switch
+                  disabled={saving || m.loading || !!m.error}
+                  value={!!remind}
+                  onValueChange={(v) => schedule(v ? '06:30' : '')}
+                />
+              </View>
+              <Text style={ui.meta}>
+                One local reminder per training day. The next 50 reminders refresh when you open the app.
+              </Text>
+              {remind
+                ? ['05:00', '06:00', '06:30', '07:00', '08:00', '09:00', '12:00', '17:00'].map((t) =>
+                    row(t === remind ? 'check-circle' : 'clock', t, () => schedule(t)),
+                  )
+                : null}
+            </>
+          ) : null}
+          {screen === 'Training preferences' || screen === 'Training zones' ? (
+            <>
+              <Text style={ui.meta}>
+                Saved as suggestions for your next plan. Your current schedule stays unchanged.
+              </Text>
+              {screen === 'Training zones'
+                ? [
+                    field('Bike FTP', 'Watts'),
+                    field('Run threshold', 'BPM'),
+                    field('Swim CSS', 'Min / 100 m'),
+                  ]
+                : [
+                    field('Preferred days', 'Training days'),
+                    field('Long ride', 'Preferred day'),
+                    field('Long run', 'Preferred day'),
+                    field('Race goal', 'Target time or finish goal'),
+                  ]}
+              <Button
+                label="Save preferences"
+                disabled={saving}
+                press={() => update({ training_defaults: prefs })}
+              />
+            </>
+          ) : null}
+          {screen === 'Privacy & data' ? (
+            <>
+              {row('download', 'Export training summary', () =>
+                Share.share({
+                  message: [
+                    'Date, Sport, Seconds, Meters',
+                    ...m.log.map((e) => [e.date, e.sport, e.seconds, e.meters].join(', ')),
+                  ].join('\n'),
+                }),
+              )}
+              {row('refresh-ccw', 'Reset training plan', resetTrainingPlan, '', true)}
+              {isOwner ? row('trash-2', 'Reset all app data', resetAllAppData, '', true) : null}
+            </>
+          ) : null}
+          {screen === 'Help & support' ? (
+            <>
+              <Text style={ui.title}>Matching a workout</Text>
+              <Text style={ui.meta}>
+                Connect Strava and tap Sync now to import your activities. Open a completed workout in
+                Schedule to compare your results with your plan.
+              </Text>
+              <Text style={ui.title}>Finding a route</Text>
+              <Text style={ui.meta}>
+                Outdoor rides and runs with recorded GPS data show a map. Indoor sessions and manual entries
+                may have no route.
+              </Text>
+              {row('external-link', 'Open TrainGPT', () => Linking.openURL('https://traingpt.co'))}
+            </>
+          ) : null}
+        </Panel>
+      ) : null}
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.pageX, paddingBottom: 40 },
-  kicker: { color: colors.faint, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.8 },
-  title: { color: colors.ink, fontSize: 36, lineHeight: 42, fontWeight: '800', letterSpacing: -1.5 },
-  subtitle: { marginTop: 14, color: colors.inkSoft, fontSize: 16, lineHeight: 25, fontWeight: '500' },
-  profileCard: { marginTop: 28, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.ink, borderRadius: radius.xl, padding: 18, ...shadow.hero },
-  avatar: { width: 58, height: 58, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: colors.ink, fontSize: 23, fontWeight: '900' },
-  profileCopy: { flex: 1, marginLeft: 14 },
-  profileName: { color: colors.surface, fontSize: 22, fontWeight: '900', letterSpacing: -0.7 },
-  profileEmail: { marginTop: 4, color: '#d4d4d8', fontSize: 13, lineHeight: 18, fontWeight: '700' },
-  stravaCard: { marginTop: 18, backgroundColor: colors.surface, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: 18, ...shadow.card },
-  stravaHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-  statusPill: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12, fontWeight: '900' },
-  connectedPill: { backgroundColor: colors.successSoft, color: colors.success },
-  disconnectedPill: { backgroundColor: colors.surfaceMuted, color: colors.muted },
-  loadingRow: { marginTop: 14, flexDirection: 'row', gap: 10, alignItems: 'center' },
-  loadingCopy: { color: colors.muted, fontSize: 14, fontWeight: '700' },
-  stravaStatsRow: { marginTop: 14, flexDirection: 'row', gap: 10 },
-  stravaStat: { flex: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, padding: 13 },
-  stravaStatValue: { color: colors.ink, fontSize: 24, fontWeight: '900', letterSpacing: -0.9 },
-  stravaStatLabel: { marginTop: 4, color: colors.muted, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.9 },
-  actionStack: { marginTop: 16, gap: 10 },
-  primaryAction: { marginTop: 16, minHeight: 52, borderRadius: radius.md, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  primaryActionText: { color: colors.surface, fontSize: 14, fontWeight: '900' },
-  secondaryAction: { minHeight: 50, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  secondaryActionText: { color: colors.ink, fontSize: 14, fontWeight: '900' },
-  sectionCard: { marginTop: 18, backgroundColor: colors.surface, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: 18, ...shadow.card },
-  sectionKicker: { color: colors.faint, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1.5 },
-  sectionTitle: { marginTop: 10, color: colors.ink, fontSize: 24, lineHeight: 28, fontWeight: '900', letterSpacing: -0.8 },
-  sectionText: { marginTop: 8, color: colors.muted, fontSize: 14, lineHeight: 22, fontWeight: '600' },
-  dangerButton: { marginTop: 16, minHeight: 52, borderRadius: radius.md, backgroundColor: '#fee2e2', borderWidth: 1, borderColor: '#fecaca', alignItems: 'center', justifyContent: 'center' },
-  dangerButtonText: { color: colors.danger, fontSize: 14, fontWeight: '900' },
-  dangerButtonStrong: { marginTop: 16, minHeight: 52, borderRadius: radius.md, backgroundColor: colors.danger, borderWidth: 1, borderColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
-  dangerButtonStrongText: { color: colors.surface, fontSize: 14, fontWeight: '900' },
-  disabledButton: { opacity: 0.6 },
-  primaryPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: '#27272a' },
-  secondaryPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: colors.surfaceMuted },
-  dangerPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: '#fecaca' },
-  dangerStrongPressed: { transform: [{ scale: 0.975 }], opacity: 0.88, backgroundColor: '#9f1239' },
-  signOutButton: { marginTop: 14, minHeight: 54, borderRadius: radius.md, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  signOutText: { color: colors.surface, fontSize: 15, fontWeight: '900' },
-});

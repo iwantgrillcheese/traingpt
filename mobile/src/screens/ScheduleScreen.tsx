@@ -1,10 +1,10 @@
+const weekVisibility = { itemVisiblePercentThreshold: 10 };
 import { useEffect, useState } from 'react';
-import { Text, View, Pressable } from 'react-native';
+import { Text, View, Pressable, ScrollView } from 'react-native';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import Feather from '@expo/vector-icons/Feather';
 import { useTraining, type Training } from '../lib/useTraining';
-import { Page } from '../components/TrainingPage';
-import { Panel, Gradient, Track, C, ui } from '../components/TrainingUI';
+import { Panel, Gradient, C, ui } from '../components/TrainingUI';
 import { ActivityReview } from '../components/ActivityReview';
 import { monday, shift, sum, value, activityDay, type Entry } from '../utils/history';
 import {
@@ -16,14 +16,23 @@ import {
   parseDate,
 } from '../utils/training';
 import type { RootTabParamList, SessionRow } from '../types';
+import { FlatList, RefreshControl, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Thumb, sportColor } from '../components/Coast';
+import { Switch } from '../components/Volume';
+import { SessionDetailSheet } from '../components/SessionDetailSheet';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { dateKey } from '../utils/history';
+import { useAuth } from '../auth/AuthProvider';
 
 export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
+  const km = useAuth().user?.user_metadata?.distance_unit === 'km';
   const a = x.stravaActivity,
     status = getCompletionStatus(x, m.completed),
     sport = normalizeSport(x.sport);
   return (
     <Pressable style={[ui.row, ui.line]} onPress={() => m.select(x.id)}>
-      <Text style={ui.sport}>{sport === 'Strength' ? 'STR' : sport === 'Session' ? 'Other' : sport}</Text>
+      <Thumb sport={sport} />
       <View style={{ flex: 1, gap: 3 }}>
         <Text style={ui.label}>{cleanTitle(x.title)}</Text>
         <Text style={ui.meta}>
@@ -47,7 +56,7 @@ export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
         {a ? (
           <Text style={[ui.meta, { color: C.orange }]}>
             Strava{a.moving_time ? ' · ' + value(a.moving_time) : ''}
-            {a.distance ? ' · ' + value(a.distance, 1) : ''}
+            {a.distance ? ' · ' + (km ? (a.distance / 1000).toFixed(1) + ' km' : value(a.distance, 1)) : ''}
             {activityDay(a) !== x.date ? ' · ' + formatDay(activityDay(a)) : ''}
           </Text>
         ) : null}
@@ -56,137 +65,338 @@ export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
     </Pressable>
   );
 }
+
 export function ScheduleScreen() {
   const m = useTraining(),
+    safe = useSafeAreaInsets(),
     params = useRoute<RouteProp<RootTabParamList, 'Schedule'>>().params;
-  const [anchor, set] = useState<string | null>(null),
-    [picker, show] = useState(false),
-    [entry, review] = useState<Entry | null>(null);
+  const [anchor, set] = useState(m.today),
+    [mode, pick] = useState(0),
+    [entry, review] = useState<Entry | null>(null),
+    [stamp, reset] = useState(0);
+  const pref = 'calendar:' + useAuth().user?.id;
   useEffect(() => {
-    if (params) set(params.date);
+    let valid = true;
+    if (!params)
+      AsyncStorage.getItem(pref)
+        .then((n) => {
+          if (valid && n === '1') pick(1);
+        })
+        .catch(() => {});
+    return () => {
+      valid = false;
+    };
+  }, [pref, params]);
+  function jump(d: string) {
+    more(0);
+    extend(5);
+    firstSet(monday(d));
+    set(d);
+    reset((n) => n + 1);
+  }
+  useEffect(() => {
+    if (params) {
+      jump(params.date);
+      pick(1);
+    }
   }, [params]);
-  const start = monday(anchor || m.today);
-  const dates = Array.from({ length: 7 }, (_, i) => shift(start, i));
-  const sessions = m.sessions.filter((x) => dates.includes(x.date)),
-    entries = m.log.filter((x) => dates.includes(x.date));
-  const planned = sessions.reduce((n, x) => n + (x.training_paused ? 0 : x.duration || 0) * 60, 0),
-    actual = sum(entries);
-  const weeks = Array.from(
-    new Set([
-      start,
-      monday(m.today),
-      ...m.sessions.map((x) => monday(x.date)),
-      ...m.log.map((e) => monday(e.date)),
-    ]),
-  )
-    .sort()
-    .reverse();
-  const label = (d: string) => parseDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  return (
-    <Page
-      model={m}
-      action={
-        <Pressable hitSlop={12} onPress={() => set(null)}>
-          <Text style={ui.tag}>This week</Text>
-        </Pressable>
-      }
-    >
-      <Text style={ui.head}>Schedule</Text>
-      <View style={ui.spread}>
-        {[-1, 0, 1].map((i) => (
+  const [before, more] = useState(0),
+    [after, extend] = useState(5);
+  const start = monday(anchor);
+  const weeks = Array.from({ length: before + after }, (_, i) => shift(start, 7 * (i - before)));
+  const sessions = (d: string) => m.sessions.filter((s) => s.date === d);
+  const entries = (d: string) => m.log.filter((e) => e.date === d);
+  const extra = (d: string) => entries(d).filter((e) => e.session?.date !== d);
+  function contents(d: string) {
+    const planned = sessions(d),
+      other = extra(d);
+    return (
+      <View style={{ flex: 1 }}>
+        {planned.map((x) => (
+          <WorkoutRow key={x.id} x={x} m={m} />
+        ))}
+        {other.map((e, i) => (
           <Pressable
+            style={[ui.line, ui.row]}
             key={i}
-            hitSlop={10}
-            style={ui.row}
-            accessibilityLabel={i ? (i < 0 ? 'Previous week' : 'Next week') : 'Choose week'}
-            onPress={() => (i ? set(shift(start, 7 * i)) : show(true))}
+            onPress={() => (e.session ? m.select(e.session.id) : review(e))}
           >
-            {i ? (
-              <Feather name={i < 0 ? 'chevron-left' : 'chevron-right'} size={23} />
-            ) : (
-              <>
-                <Text style={ui.title}>
-                  {label(start)} – {label(dates[6])}, {start.slice(0, 4)}
-                </Text>
-                <Feather name="chevron-down" size={15} />
-              </>
-            )}
+            <Thumb sport={e.sport} />
+            <View style={{ flex: 1 }}>
+              <Text style={ui.label}>{e.activity?.name || e.session?.title || e.sport}</Text>
+              <Text style={ui.meta}>
+                {e.activity ? 'Strava' : 'Completed'} · {value(e.seconds)} ·{' '}
+                {e.session ? 'Planned ' + formatDay(e.session.date) : 'Unplanned'}
+              </Text>
+            </View>
+            <Feather name="chevron-right" size={16} />
           </Pressable>
         ))}
+        {!planned.length && !other.length ? (
+          <Text style={[ui.meta, ui.line, { paddingVertical: 21 }]}>Rest day</Text>
+        ) : null}
       </View>
+    );
+  }
+  function stats(ds: string[], month = false) {
+    const planned = ds
+        .flatMap(sessions)
+        .filter((s) => !s.training_paused && normalizeSport(s.sport) !== 'Rest'),
+      log = ds.flatMap(entries);
+    const total = planned.reduce((n, s) => n + (s.duration || 0) * 60, 0),
+      count = planned.filter((s) => getCompletionStatus(s, m.completed) === 'done').length;
+    return (
       <Gradient>
         <View style={ui.spread}>
-          <Text style={ui.hint}>Completed</Text>
-          <Text style={ui.hint}>Planned</Text>
+          {[
+            ['Training time', value(sum(log)), value(total)],
+            ['Sessions', count, planned.length],
+          ].map(([k, v, t]) => (
+            <View key={k} style={{ gap: 4 }}>
+              <Text style={ui.hint}>{k}</Text>
+              <Text style={[ui.num, ui.white]}>
+                {v}
+                <Text style={ui.hint}> / {t}</Text>
+              </Text>
+            </View>
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', gap: 3 }}>
+          {planned.map((s) => (
+            <View
+              key={s.id}
+              style={{
+                flex: Math.max(1, s.duration || 0),
+                borderRadius: 6,
+                height: 5,
+                backgroundColor: month
+                  ? sportColor[normalizeSport(s.sport)] || '#bfcad5'
+                  : getCompletionStatus(s, m.completed) === 'done'
+                    ? '#c5dded'
+                    : getCompletionStatus(s, m.completed) === 'skipped'
+                      ? '#d4a891'
+                      : '#ffffff35',
+              }}
+            />
+          ))}
+        </View>
+        {log.some((e) => e.estimated) ? <Text style={ui.hint}>Includes estimated time</Text> : null}
+      </Gradient>
+    );
+  }
+  const [first, firstSet] = useState(start);
+  function change(n: number, d = anchor) {
+    jump(d);
+    pick(n);
+    AsyncStorage.setItem(pref, String(n)).catch(() => {});
+  }
+  function week(w: string) {
+    const ds = Array.from({ length: 7 }, (_, i) => shift(w, i));
+    return (
+      <View
+        style={{
+          paddingHorizontal: 21,
+          paddingVertical: 18,
+          gap: 11,
+          borderBottomWidth: 5,
+          borderColor: '#efefee',
+        }}
+      >
+        <View style={ui.spread}>
+          <Text style={ui.title}>
+            {formatDay(w).slice(5)} – {formatDay(ds[6]).slice(5)}
+          </Text>
+          <Text style={ui.meta}>{w === monday(m.today) ? 'This week' : w.slice(0, 4)}</Text>
+        </View>
+        {stats(ds)}
+        <View>
+          {ds.map((d) => (
+            <View key={d} style={[ui.row, { alignItems: 'flex-start', gap: 14 }]}>
+              <Pressable onPress={() => change(1, d)} style={{ alignItems: 'center', paddingTop: 13 }}>
+                <Text style={[ui.meta, { fontSize: 10 }]}>{formatDay(d).slice(0, 3).toUpperCase()}</Text>
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: d === m.today ? C.ink : 'transparent',
+                  }}
+                >
+                  <Text style={[ui.label, d === m.today && ui.white]}>{Number(d.slice(-2))}</Text>
+                </View>
+              </Pressable>
+              {contents(d)}
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  }
+  const dt = parseDate(anchor);
+  function month(n: number) {
+    return dateKey(new Date(dt.getFullYear(), dt.getMonth() + n, 1));
+  }
+  const begin = month(0),
+    last = shift(month(1), -1),
+    ds = Array.from({ length: Number(last.slice(-2)) }, (_, i) => shift(begin, i));
+  const cells = Array.from({ length: 42 }, (_, i) => shift(monday(begin), i)).filter(
+    (d, i) => i < 35 || monday(d) <= last,
+  );
+  return (
+    <View style={[ui.screen, { paddingTop: safe.top }]}>
+      <View style={{ paddingHorizontal: 21, paddingTop: 12, gap: 15, paddingBottom: 8 }}>
+        <View style={ui.spread}>
+          <Text style={[ui.title, { fontSize: 21, fontWeight: '700', letterSpacing: -1.1 }]}>TrainGPT</Text>
+          <Text style={ui.meta}>{m.plan?.race_type}</Text>
         </View>
         <View style={ui.spread}>
-          <Text style={[ui.num, ui.white]}>{value(actual)}</Text>
-          <Text style={[ui.num, ui.white]}>{value(planned)}</Text>
+          <Text style={ui.head}>Schedule</Text>
+          <Pressable onPress={() => jump(m.today)} style={[ui.box, { paddingVertical: 8 }]}>
+            <Text style={ui.meta}>Today</Text>
+          </Pressable>
         </View>
-        <Track ratio={planned ? actual / planned : 0} />
-        <Text style={ui.hint}>
-          {value(entries.length, 2)}
-          {entries.some((e) => e.estimated) ? ' · Includes estimated time' : ''}
-        </Text>
-      </Gradient>
-      {dates.map((day) => {
-        const rows = sessions.filter((x) => x.date === day),
-          extra = entries.filter((e) => e.date === day && e.session?.date !== day);
-        return (
-          <View key={day} style={{ gap: 3 }}>
-            <View style={ui.spread}>
-              <Text style={[ui.label, { color: day === m.today || day === anchor ? C.accent : C.gray }]}>
-                {formatDay(day)}
-              </Text>
-              {day === m.today ? <Text style={ui.tag}>Today</Text> : null}
+        <Switch
+          labels={['Week', 'Calendar']}
+          index={mode}
+          pick={(n) => {
+            if (n !== mode) change(n, n === 1 ? (first === start ? anchor : first) : anchor);
+          }}
+        />
+        {m.error ? <Text style={ui.meta}>{m.error}</Text> : null}
+      </View>
+      {m.loading ? (
+        <ActivityIndicator style={{ flex: 1 }} />
+      ) : mode === 0 ? (
+        <FlatList
+          key={stamp}
+          data={weeks}
+          keyExtractor={(d) => d}
+          renderItem={({ item }) => week(item)}
+          initialNumToRender={2}
+          windowSize={5}
+          refreshing={m.refreshing}
+          onRefresh={m.refresh}
+          viewabilityConfig={weekVisibility}
+          onViewableItemsChanged={({ viewableItems }) => {
+            if (viewableItems[0]) firstSet(viewableItems[0].item);
+          }}
+          maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+          ListHeaderComponent={
+            <Pressable onPress={() => more((n) => n + 4)} style={{ alignItems: 'center', padding: 10 }}>
+              <Text style={ui.meta}>↑ Earlier weeks</Text>
+            </Pressable>
+          }
+          onEndReachedThreshold={0.45}
+          onEndReached={() => extend((n) => n + 4)}
+        />
+      ) : (
+        <ScrollView
+          key={'month' + begin}
+          refreshControl={<RefreshControl refreshing={m.refreshing} onRefresh={m.refresh} />}
+          contentContainerStyle={{ padding: 21, gap: 19 }}
+        >
+          <View style={ui.spread}>
+            <Text style={ui.title}>{dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</Text>
+            <View style={[ui.row, { gap: 27 }]}>
+              {[-1, 1].map((n) => (
+                <Pressable key={n} onPress={() => set(month(n))} hitSlop={10}>
+                  <Feather name={n < 0 ? 'chevron-left' : 'chevron-right'} size={20} />
+                </Pressable>
+              ))}
             </View>
-            {rows.map((x) => (
-              <WorkoutRow m={m} key={x.id} x={x} />
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {'MTWTFSS'.split('').map((s, i) => (
+              <Text key={i} style={[ui.meta, { width: '14.28%', textAlign: 'center' }]}>
+                {s}
+              </Text>
             ))}
-            {extra.map((e, i) => (
+            {cells.map((d) => (
               <Pressable
-                key={i}
-                style={[ui.line, ui.spread]}
-                onPress={() => (e.session ? m.select(e.session.id) : review(e))}
+                key={d}
+                accessibilityLabel={formatDay(d)}
+                onPress={() => set(d)}
+                style={{
+                  width: '14.28%',
+                  height: 56,
+                  alignItems: 'center',
+                  paddingTop: 5,
+                  opacity: d < begin || d > last ? 0.28 : 1,
+                }}
               >
-                <View style={{ flex: 1 }}>
-                  <Text style={ui.label}>{e.activity?.name || e.session?.title || e.sport}</Text>
-                  <Text style={ui.meta}>
-                    {e.activity ? 'Strava' : 'Completed'} · {value(e.seconds)} ·{' '}
-                    {e.session ? 'Planned ' + formatDay(e.session.date) : 'Unplanned'}
-                  </Text>
+                <View
+                  style={{
+                    width: 33,
+                    height: 33,
+                    borderRadius: 17,
+                    backgroundColor: anchor === d ? C.ink : 'transparent',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderWidth: d === m.today ? 1 : 0,
+                    borderColor: C.gray,
+                  }}
+                >
+                  <Text style={[ui.label, anchor === d && ui.white]}>{Number(d.slice(-2))}</Text>
                 </View>
-                <Feather name="chevron-right" size={16} />
+                <View style={{ flexDirection: 'row', gap: 3, marginTop: 5 }}>
+                  {[
+                    ...sessions(d)
+                      .filter((x) => !x.training_paused && normalizeSport(x.sport) !== 'Rest')
+                      .map((x) => ({
+                        s: normalizeSport(x.sport),
+                        status: getCompletionStatus(x, m.completed),
+                      })),
+                    ...extra(d).map((e) => ({ s: e.sport, status: 'done' })),
+                  ]
+                    .slice(0, 5)
+                    .map(({ s, status }, i) => {
+                      const color = sportColor[s] || C.gray;
+                      return status !== 'done' && (d < m.today || status === 'skipped') ? (
+                        <View key={i} style={{ width: 7, height: 2, backgroundColor: '#a3a5a7' }} />
+                      ) : (
+                        <View
+                          key={i}
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: 4,
+                            borderColor: color,
+                            borderWidth: 1,
+                            backgroundColor: status === 'done' ? color : 'transparent',
+                          }}
+                        />
+                      );
+                    })}
+                </View>
               </Pressable>
             ))}
-            {!rows.length && !extra.length ? <Text style={[ui.meta, ui.line]}>No sessions</Text> : null}
           </View>
-        );
-      })}
-      {picker ? (
-        <Panel title="Choose week" close={() => show(false)}>
-          {weeks.map((w) => (
-            <Pressable
-              style={ui.line}
-              key={w}
-              onPress={() => {
-                set(w);
-                show(false);
-              }}
-            >
-              <Text style={ui.label}>
-                {label(w)} – {label(shift(w, 6))}, {w.slice(0, 4)}
-                {w === monday(m.today) ? ' · This week' : ''}
+          <View style={[ui.spread, ui.line]}>
+            {['Swim', 'Bike', 'Run'].map((s) => (
+              <Text key={s} style={ui.meta}>
+                <Text style={{ color: sportColor[s] }}>● </Text>
+                {s}
               </Text>
-            </Pressable>
-          ))}
-        </Panel>
-      ) : null}
+            ))}
+            <Text style={ui.meta}>○ Planned</Text>
+            <Text style={ui.meta}>– Missed</Text>
+          </View>
+          <View>
+            <Text style={ui.title}>{formatDay(anchor)}</Text>
+            {contents(anchor)}
+          </View>
+          <Text style={ui.title}>Month overview</Text>
+          {stats(ds, true)}
+        </ScrollView>
+      )}
+      <SessionDetailSheet {...m.sheet} />
       {entry?.activity ? (
         <Panel title={entry.sport} close={() => review(null)}>
           <ActivityReview activity={entry.activity} />
         </Panel>
       ) : null}
-    </Page>
+    </View>
   );
 }

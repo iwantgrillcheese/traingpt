@@ -1,41 +1,32 @@
+import { Art, Button } from '../components/Coast';
+import { focus } from '../utils/workout';
+import { monday, shift, sum } from '../utils/history';
 import { useState, useEffect } from 'react';
 import { Text, View, Pressable, Alert } from 'react-native';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTraining } from '../lib/useTraining';
 import { Page } from '../components/TrainingPage';
-import { Gradient, Track, C, ui, Panel } from '../components/TrainingUI';
-import { CoachUpdateCard } from '../components/CoachUpdateCard';
+import { Track, C, ui, Panel } from '../components/TrainingUI';
 import { WorkoutRow } from './ScheduleScreen';
-import {
-  getCompletionStatus,
-  getTodaysSessions,
-  normalizeSport,
-  formatMinutes,
-  formatDay,
-  cleanTitle,
-} from '../utils/training';
-import { getSessionPriority, getSessionPoints, getWeeklyPointStats } from '../utils/sessionPoints';
-import { workBlocks, value } from '../utils/history';
+import { getCompletionStatus, normalizeSport, formatMinutes, formatDay, cleanTitle } from '../utils/training';
+import { value } from '../utils/history';
 import type { RootTabParamList } from '../types';
 export function TodayScreen() {
   const m = useTraining(),
     nav = useNavigation<NavigationProp<RootTabParamList>>();
-  const todays = getTodaysSessions(m.sessions).filter(
-    (x) => !x.training_paused && normalizeSport(x.sport) !== 'Rest',
-  );
-  const x = todays.find((x) => !getCompletionStatus(x, m.completed)) || todays[0];
-  const next = m.sessions.find(
-    (s) =>
-      s.date > m.today &&
-      !s.training_paused &&
-      !getCompletionStatus(s, m.completed) &&
-      normalizeSport(s.sport) !== 'Rest',
-  );
-  const week = getWeeklyPointStats(
-    m.sessions.filter((s) => !s.training_paused),
-    m.completed,
-  );
+  const [choiceDay, pick] = useState<string | null>(null);
+  const start = monday(m.today),
+    days = Array.from({ length: 7 }, (_, i) => shift(start, i));
+  const day = choiceDay && days.includes(choiceDay) ? choiceDay : m.today;
+  const active = m.sessions.filter((s) => !s.training_paused && normalizeSport(s.sport) !== 'Rest');
+  const todays = active.filter((s) => s.date === day);
+  const x = todays.find((s) => !getCompletionStatus(s, m.completed)) || todays[0];
+  const next = active.find((s) => s.date > day && !getCompletionStatus(s, m.completed));
+  const weekly = active.filter((s) => days.includes(s.date)),
+    entries = m.log.filter((e) => days.includes(e.date));
+  const preview = () =>
+    next ? m.select(next.id) : nav.navigate('Schedule', { date: day, stamp: Date.now() });
   const [adjust, show] = useState(false),
     [choice, choose] = useState({ key: '', minutes: 0 });
   const key = x ? 'short:' + x.user_id + ':' + x.id + ':' + x.date : '',
@@ -63,81 +54,110 @@ export function TodayScreen() {
       Alert.alert('Unable to save the time change');
     }
   }
-  const blocks = workBlocks([x?.title, x?.details, x?.structured_workout].join(' '), duration);
   const status = x ? getCompletionStatus(x, m.completed) : null;
   return (
-    <Page model={m} action={<Text style={ui.meta}>{formatDay(m.today)}</Text>}>
+    <Page model={m}>
       <View style={ui.spread}>
-        <Text style={ui.head}>Today</Text>
-        {todays.length > 1 ? <Text style={ui.tag}>{todays.length} sessions</Text> : null}
-      </View>
-      {x ? (
-        <Gradient>
-          <View style={ui.spread}>
-            <Text style={[ui.label, ui.white]}>
-              {normalizeSport(x.sport)} · {status || getSessionPriority(x)}
-            </Text>
-            <Text style={ui.tag}>
-              {x.stravaActivity ? 'Strava' : (status === 'done' ? '' : '+') + getSessionPoints(x) + ' pts'}
-            </Text>
-          </View>
-          <Text style={[ui.head, ui.white, { fontSize: 29 }]}>{cleanTitle(x.title)}</Text>
-          <Text style={[ui.num, ui.white]}>
-            {x.stravaActivity?.moving_time
-              ? value(x.stravaActivity.moving_time)
-              : formatMinutes(status ? duration : shorter || duration)}
-            {shorter && !status ? ' · shortened' : ''}
-          </Text>
-          {x.details ? (
-            <Text style={ui.hint} numberOfLines={3}>
-              {x.details}
-            </Text>
-          ) : null}
-          {blocks.length && !shorter ? (
-            <View style={{ gap: 7 }}>
-              <View style={{ height: 45, flexDirection: 'row', alignItems: 'flex-end', gap: 3 }}>
-                {blocks.map((n, i) => (
+        {days.map((d, i) => (
+          <Pressable
+            accessibilityLabel={formatDay(d)}
+            accessibilityState={{ selected: d === day }}
+            key={d}
+            onPress={() => pick(d)}
+            style={{ flex: 1, gap: 6, alignItems: 'center' }}
+          >
+            <Text style={[ui.meta, { fontSize: 11 }]}>{'MTWTFSS'[i]}</Text>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 18,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: d === day ? C.ink : 'transparent',
+              }}
+            >
+              <Text style={[ui.label, d === day && ui.white]}>{Number(d.slice(-2))}</Text>
+            </View>
+            <View style={{ height: 5, flexDirection: 'row', gap: 3 }}>
+              {weekly
+                .filter((s) => s.date === d)
+                .map((s) => (
                   <View
-                    key={i}
-                    style={{ flex: 1, height: 43, borderRadius: 4, backgroundColor: '#a59bff' }}
+                    key={s.id}
+                    style={{
+                      height: 4,
+                      width: 4,
+                      borderRadius: 3,
+                      backgroundColor: getCompletionStatus(s, m.completed) === 'done' ? '#47826e' : '#8591a4',
+                    }}
                   />
                 ))}
-              </View>
-              <Text style={ui.hint}>
-                {blocks.length} × {blocks[0]} min efforts
-              </Text>
             </View>
-          ) : null}
-          <Pressable style={[ui.button, { backgroundColor: 'white' }]} onPress={() => m.select(x.id)}>
-            <Text style={ui.label}>{x.stravaActivity ? 'View results' : 'View workout'}</Text>
           </Pressable>
-          {!status && duration >= 20 ? (
-            <Pressable onPress={() => show(true)} hitSlop={7}>
-              <Text style={[ui.hint, { textAlign: 'center' }]}>
-                {shorter ? 'Edit time · ' + formatMinutes(duration) + ' planned' : 'Adjust today'}
-              </Text>
+        ))}
+      </View>
+      <View style={[ui.dark, { padding: 22, minHeight: 230, justifyContent: 'space-between' }]}>
+        <Art sport={x ? normalizeSport(x.sport) : 'Rest'} />
+        <View style={{ gap: 8 }}>
+          <Text style={ui.hint}>
+            {day === m.today ? 'Today · ' : ''}
+            {formatDay(day)}
+            {status ? ' · ' + status : ''}
+          </Text>
+          <Text style={[ui.head, ui.white]}>
+            {x
+              ? cleanTitle(x.title)
+              : m.paused
+                ? 'Training paused'
+                : m.error
+                  ? 'Training unavailable'
+                  : 'Rest day'}
+          </Text>
+          <Text style={ui.hint}>
+            {x
+              ? [
+                  x.stravaActivity?.moving_time
+                    ? value(x.stravaActivity.moving_time)
+                    : formatMinutes(status ? duration : shorter || duration),
+                  normalizeSport(x.sport),
+                  shorter && !status ? 'Shortened' : '',
+                ]
+                  .filter(Boolean)
+                  .join('  ·  ')
+              : 'No workout scheduled'}
+          </Text>
+        </View>
+        <View style={ui.spread}>
+          <Button
+            white
+            label={
+              x
+                ? x.stravaActivity
+                  ? 'View results  →'
+                  : 'View workout  →'
+                : next
+                  ? 'Preview next workout  →'
+                  : 'View schedule  →'
+            }
+            press={() => (x ? m.select(x.id) : preview())}
+          />
+          {x && !status && day === m.today && duration >= 20 ? (
+            <Pressable hitSlop={8} onPress={() => show(true)}>
+              <Text style={ui.hint}>Adjust today</Text>
             </Pressable>
           ) : null}
-        </Gradient>
-      ) : (
-        <Gradient>
-          <Text style={[ui.head, ui.white]}>
-            {m.paused
-              ? 'Training paused'
-              : m.error
-                ? 'Training unavailable'
-                : m.plan
-                  ? 'Rest day'
-                  : 'No workout today'}
-          </Text>
-          <Pressable onPress={() => nav.navigate('Schedule', { date: m.today, stamp: Date.now() })}>
-            <Text style={ui.hint}>View schedule →</Text>
-          </Pressable>
-        </Gradient>
-      )}
+        </View>
+      </View>
+      {x || next ? (
+        <View style={[ui.line, { gap: 9, paddingTop: 2 }]}>
+          <Text style={ui.title}>{x ? 'Session focus' : 'Next session · ' + cleanTitle(next?.title)}</Text>
+          <Text style={[ui.meta, { fontSize: 15, lineHeight: 23 }]}>{focus(x || next!)}</Text>
+        </View>
+      ) : null}
       {todays.length > 1 ? (
         <View>
-          <Text style={ui.title}>Also today</Text>
+          <Text style={ui.title}>Also on {formatDay(day)}</Text>
           {todays
             .filter((s) => s !== x)
             .map((s) => (
@@ -145,26 +165,53 @@ export function TodayScreen() {
             ))}
         </View>
       ) : null}
-      <Pressable style={ui.box} onPress={() => nav.navigate('Fitness')}>
-        <View style={ui.spread}>
-          <Text style={ui.title}>This week</Text>
-          <Text style={ui.label}>
-            {week.earned} / {week.available} pts
-          </Text>
-        </View>
-        <Track ratio={week.earned / week.available} />
-        <Text style={ui.meta}>
-          {week.sessions.filter((s) => getCompletionStatus(s, m.completed) === 'done').length} of{' '}
-          {week.sessions.length} complete · Readiness →
-        </Text>
-      </Pressable>
       {next ? (
         <View>
-          <Text style={ui.title}>Up next · {formatDay(next.date)}</Text>
+          <View style={ui.spread}>
+            <Text style={ui.title}>Up next</Text>
+            <Text style={ui.meta}>{formatDay(next.date)}</Text>
+          </View>
           <WorkoutRow m={m} x={next} />
         </View>
       ) : null}
-      <CoachUpdateCard />
+      <Pressable onPress={() => nav.navigate('Fitness')} style={{ gap: 15 }}>
+        <View style={ui.spread}>
+          <Text style={ui.title}>This week</Text>
+          <Text style={ui.meta}>Readiness ↗</Text>
+        </View>
+        <View style={ui.row}>
+          {[
+            [
+              value(sum(entries)),
+              value(weekly.reduce((n, s) => n + (s.duration || 0) * 60, 0)),
+              'Training time',
+            ],
+            [
+              weekly.filter((s) => getCompletionStatus(s, m.completed) === 'done').length,
+              weekly.length,
+              'Sessions',
+            ],
+          ].map(([v, total, k]) => (
+            <View key={k} style={{ flex: 1, gap: 5 }}>
+              <Text style={ui.num}>
+                {v}
+                <Text style={ui.meta}> / {total}</Text>
+              </Text>
+              <Text style={ui.meta}>{k}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={ui.row}>
+          {weekly.map((s) => (
+            <View key={s.id} style={{ flex: 1 }}>
+              <Track ratio={getCompletionStatus(s, m.completed) === 'done' ? 1 : 0} />
+            </View>
+          ))}
+        </View>
+        {entries.some((e) => e.estimated) ? (
+          <Text style={ui.meta}>Includes estimated time for manual completions.</Text>
+        ) : null}
+      </Pressable>
       {adjust && x ? (
         <Panel title="Adjust today" close={() => show(false)}>
           <Text style={ui.title}>{cleanTitle(x.title)}</Text>

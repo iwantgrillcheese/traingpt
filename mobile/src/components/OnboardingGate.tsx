@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, DeviceEventEmitter, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../lib/supabase';
 import { colors } from '../design/theme';
@@ -13,7 +13,7 @@ type Props = {
 function CheckingPlanScreen() {
   return (
     <View style={styles.loading}>
-      <View style={styles.loadingMark} />
+      <Text style={{ fontSize: 23, fontWeight: '700', letterSpacing: -1.1, marginBottom: 18 }}>TrainGPT</Text>
       <ActivityIndicator />
       <Text style={styles.loadingText}>Checking your training plan...</Text>
     </View>
@@ -23,11 +23,13 @@ function CheckingPlanScreen() {
 export function OnboardingGate({ children, onPlanCreated }: Props) {
   const { user } = useAuth();
   const [checkingPlan, setCheckingPlan] = useState(true);
+  const [failed, fail] = useState(false);
   const [hasPlan, setHasPlan] = useState(false);
 
   const checkForPlan = useCallback(async () => {
     if (!user?.id) return;
     setCheckingPlan(true);
+    fail(false);
 
     const { count, error } = await supabase
       .from('sessions')
@@ -36,7 +38,7 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
 
     if (error) {
       console.error('[OnboardingGate] plan check failed', error);
-      setHasPlan(false);
+      fail(true);
     } else {
       setHasPlan((count ?? 0) > 0);
     }
@@ -46,6 +48,8 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
 
   useEffect(() => {
     checkForPlan();
+    const sub = DeviceEventEmitter.addListener('trainingPlanCleared', checkForPlan);
+    return () => sub.remove();
   }, [checkForPlan]);
 
   const handlePlanCreated = useCallback(() => {
@@ -54,6 +58,15 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
   }, [onPlanCreated]);
 
   if (checkingPlan) return <CheckingPlanScreen />;
+  if (failed)
+    return (
+      <View style={styles.loading}>
+        <Text>Unable to check your training plan.</Text>
+        <Pressable style={{ padding: 24 }} onPress={checkForPlan}>
+          <Text>Try again</Text>
+        </Pressable>
+      </View>
+    );
   if (!hasPlan) return <PlanScreen onPlanCreated={handlePlanCreated} />;
   return <>{children}</>;
 }
@@ -61,5 +74,5 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   loadingMark: { width: 54, height: 54, borderRadius: 18, backgroundColor: colors.ink, marginBottom: 18 },
-  loadingText: { marginTop: 12, color: colors.muted, fontWeight: '800' },
+  loadingText: { marginTop: 12, color: colors.muted, fontWeight: '400' },
 });

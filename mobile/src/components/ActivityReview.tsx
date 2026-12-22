@@ -1,3 +1,4 @@
+import { useAuth } from '../auth/AuthProvider';
 import { useEffect, useState, useRef } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, Platform } from 'react-native';
 import MapView, { Marker, Polyline, type LatLng } from 'react-native-maps';
@@ -113,6 +114,7 @@ function clock(n: number) {
   return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
 }
 export function ActivityReview({ activity: a, session: x }: { activity: Activity; session?: SessionRow }) {
+  const km = useAuth().user?.user_metadata?.distance_unit === 'km';
   const sport = sportOf(a),
     bike = sport === 'Bike',
     swim = sport === 'Swim',
@@ -124,11 +126,15 @@ export function ActivityReview({ activity: a, session: x }: { activity: Activity
   const metrics: string[][] = [];
   if (sec > 0) metrics.push(['Moving time', clock(sec) + ' min']);
   if (dist > 0)
-    metrics.push(['Distance', swim ? Math.round(dist) + ' m' : (dist / 1609.344).toFixed(2) + ' mi']);
+    metrics.push([
+      'Distance',
+      swim ? Math.round(dist) + ' m' : (dist / (km ? 1000 : 1609.344)).toFixed(2) + (km ? ' km' : ' mi'),
+    ]);
   if ((swim || run) && sec && dist)
     metrics.push([
       'Average pace',
-      clock(Math.round((sec * (swim ? 100 : 1609.344)) / dist)) + (swim ? ' /100m' : ' /mi'),
+      clock(Math.round((sec * (swim ? 100 : km ? 1000 : 1609.344)) / dist)) +
+        (swim ? ' /100m' : km ? ' /km' : ' /mi'),
     ]);
   if (bike && a.average_watts) metrics.push(['Average power', Math.round(a.average_watts) + ' W']);
   if (a.average_heartrate) metrics.push(['Avg heart rate', Math.round(a.average_heartrate) + ' bpm']);
@@ -136,7 +142,10 @@ export function ActivityReview({ activity: a, session: x }: { activity: Activity
     metrics.push(['Weighted power', Math.round(a.weighted_average_watts) + ' W']);
   else if (a.max_heartrate) metrics.push(['Max heart rate', Math.round(a.max_heartrate) + ' bpm']);
   if (!swim && a.total_elevation_gain != null)
-    metrics.push(['Elevation gain', Math.round(a.total_elevation_gain * 3.28084) + ' ft']);
+    metrics.push([
+      'Elevation gain',
+      km ? Math.round(a.total_elevation_gain) + ' m' : Math.round(a.total_elevation_gain * 3.28084) + ' ft',
+    ]);
   const delta = Math.round(actual - plan),
     target = (x?.details || '').match(/(\d{2,3})\s*[–-]\s*(\d{2,3})\s*(?:W\b|watts)/i);
   return (
