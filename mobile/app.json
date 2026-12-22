@@ -3,6 +3,7 @@
     "name": "Brick",
     "slug": "traingpt-mobile",
     "scheme": "traingpt",
+    "plugins": ["./plugins/withLocalReminders", "expo-notifications"],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
