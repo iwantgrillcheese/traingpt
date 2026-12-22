@@ -1,3 +1,6 @@
+import { runPaces } from '../utils/pace';
+import { useMetricPace } from '../components/RunPace';
+import { RunPace } from './RunPace';
 import { ActivityReview } from './ActivityReview';
 import { ui } from './TrainingUI';
 import { useState } from 'react';
@@ -46,7 +49,10 @@ function Workout({
     a = session.stravaActivity,
     status = getCompletionStatus(session, completed),
     done = status === 'done';
-  const parts = breakdown({ ...session, structured_workout: structuredWorkout });
+  const km = useMetricPace();
+  const display = (text: string) => (sport === 'Run' ? runPaces(text, km) : text);
+  const workout = { ...session, structured_workout: structuredWorkout };
+  const parts = breakdown(workout).map((p) => ({ ...p, body: display(p.body), amount: display(p.amount) }));
   const toggle = (i: number) => set((old) => (old.includes(i) ? old.filter((j) => j !== i) : [...old, i]));
   const primary = async () => {
     if (busy) return;
@@ -135,7 +141,7 @@ function Workout({
                 {sport}
                 {status ? ' · ' + status : ''}
               </Text>
-              <Text style={[ui.head, ui.white]}>{cleanTitle(session.title)}</Text>
+              <Text style={[ui.head, ui.white]}>{display(cleanTitle(session.title))}</Text>
               <Text style={[ui.label, ui.white]}>
                 {[formatMinutes(session.duration), getSessionPriority(session) + ' session']
                   .filter(Boolean)
@@ -145,10 +151,11 @@ function Workout({
           ) : null}
         </View>
         <View style={{ paddingHorizontal: 22, gap: 16, paddingTop: 15 }}>
+          {sport === 'Run' ? <RunPace /> : null}
           {a ? <ActivityReview activity={a} session={session} /> : null}
           <View style={[ui.line, { gap: 8 }]}>
             <Text style={ui.title}>{a ? 'Original session focus' : 'Session focus'}</Text>
-            <Text style={[ui.meta, { fontSize: 15, lineHeight: 23 }]}>{focus(session)}</Text>
+            <Text style={[ui.meta, { fontSize: 15, lineHeight: 23 }]}>{display(focus(workout))}</Text>
           </View>
           {profile.length > 1 ? (
             <View style={{ gap: 12 }}>
@@ -291,7 +298,7 @@ function Workout({
             accessibilityLabel="Workout options"
             style={[ui.box, { borderRadius: 28 }]}
             onPress={() =>
-              Alert.alert('Workout options', cleanTitle(session.title), [
+              Alert.alert('Workout options', display(cleanTitle(session.title)), [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Skip workout', style: 'destructive', onPress: () => onSkip(session) },
               ])

@@ -12,6 +12,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ui } from './TrainingUI';
 import { Art, Button } from './Coast';
+import { runPaces } from '../utils/pace';
+import { useMetricPace } from '../components/RunPace';
 type Highlight = { label: string; value: string; detail: string };
 function Bar({ i, n }: { i: number; n: number }) {
   const v = useRef(new Animated.Value(0)).current;
@@ -130,11 +132,20 @@ function Count({ value }: { value: string }) {
     </Text>
   );
 }
-export function Highlights({ items, finish }: { items: Highlight[]; finish: () => void }) {
+export function Highlights({
+  items,
+  finish,
+  count,
+}: {
+  count: number;
+  items: Highlight[];
+  finish: () => void;
+}) {
   const [i, set] = useState(0),
     [paused, pause] = useState(false),
     safe = useSafeAreaInsets();
   const item = items[i];
+  const km = useMetricPace();
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then((r) => {
       if (r) pause(true);
@@ -179,17 +190,20 @@ export function Highlights({ items, finish }: { items: Highlight[]; finish: () =
         </View>
         {item ? (
           <View style={{ gap: 15 }}>
+            <Text style={ui.hint}>
+              Latest {count} synced {count === 1 ? 'activity' : 'activities'}
+            </Text>
             <Text style={[ui.title, ui.white]}>{item.label}</Text>
-            <Count key={i} value={String(item.value)} />
-            <Text style={[ui.hint, { fontSize: 16, lineHeight: 24 }]}>{item.detail}</Text>
+            <Count key={i} value={runPaces(String(item.value), km)} />
+            <Text style={[ui.hint, { fontSize: 16, lineHeight: 24 }]}>{runPaces(item.detail || '', km)}</Text>
           </View>
         ) : (
           <View style={{ gap: 17 }}>
-            <Text style={[ui.head, ui.white]}>Your training history</Text>
+            <Text style={[ui.head, ui.white]}>Recent highlights</Text>
             {items.map((x, j) => (
               <View key={j} style={[ui.line, ui.spread]}>
                 <Text style={[ui.hint, { flex: 1 }]}>{x.label}</Text>
-                <Text style={[ui.title, ui.white, { flexShrink: 1 }]}>{x.value}</Text>
+                <Text style={[ui.title, ui.white, { flexShrink: 1 }]}>{runPaces(String(x.value), km)}</Text>
               </View>
             ))}
           </View>

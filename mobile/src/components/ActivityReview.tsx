@@ -1,3 +1,4 @@
+import { useMetricPace } from './RunPace';
 import { useAuth } from '../auth/AuthProvider';
 import { useEffect, useState, useRef } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, Platform } from 'react-native';
@@ -114,6 +115,7 @@ function clock(n: number) {
   return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
 }
 export function ActivityReview({ activity: a, session: x }: { activity: Activity; session?: SessionRow }) {
+  const paceKm = useMetricPace();
   const km = useAuth().user?.user_metadata?.distance_unit === 'km';
   const sport = sportOf(a),
     bike = sport === 'Bike',
@@ -133,8 +135,8 @@ export function ActivityReview({ activity: a, session: x }: { activity: Activity
   if ((swim || run) && sec && dist)
     metrics.push([
       'Average pace',
-      clock(Math.round((sec * (swim ? 100 : km ? 1000 : 1609.344)) / dist)) +
-        (swim ? ' /100m' : km ? ' /km' : ' /mi'),
+      clock(Math.round((sec * (swim ? 100 : paceKm ? 1000 : 1609.344)) / dist)) +
+        (swim ? ' /100m' : paceKm ? ' /km' : ' /mi'),
     ]);
   if (bike && a.average_watts) metrics.push(['Average power', Math.round(a.average_watts) + ' W']);
   if (a.average_heartrate) metrics.push(['Avg heart rate', Math.round(a.average_heartrate) + ' bpm']);

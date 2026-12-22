@@ -10,6 +10,8 @@ import { useCallback, useEffect, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RunPace } from '../components/RunPace';
+import { metricPace } from '../utils/pace';
 import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../lib/supabase';
 import { apiFetch } from '../lib/api';
@@ -18,6 +20,7 @@ type StravaState = {
   connected: boolean;
   athleteId: string | null;
   activityCount: number;
+  recentCount: number;
   totalHours: number;
   runCount: number;
   bikeCount: number;
@@ -29,6 +32,7 @@ const emptyStravaState: StravaState = {
   connected: false,
   athleteId: null,
   activityCount: 0,
+  recentCount: 0,
   totalHours: 0,
   runCount: 0,
   bikeCount: 0,
@@ -87,6 +91,7 @@ export function GearScreen() {
         connected: Boolean(payload.connected),
         athleteId: payload.athleteId ? String(payload.athleteId) : null,
         activityCount,
+        recentCount: Number(payload.recentActivityCount ?? Math.min(payload.activityCount || 0, 180)),
         totalHours: Number(payload.totalHours ?? 0),
         runCount: Number(payload.runCount ?? 0),
         bikeCount: Number(payload.bikeCount ?? 0),
@@ -379,12 +384,12 @@ export function GearScreen() {
           {
             label: 'Activities imported',
             value: String(strava.activityCount),
-            detail: strava.totalHours + ' hours of training',
+            detail: strava.totalHours + ' hours in the latest ' + strava.recentCount + ' activities',
           },
         ]
       : [];
   if (play && highlightsList.length)
-    return <Highlights items={highlightsList} finish={() => animate(false)} />;
+    return <Highlights count={strava.recentCount} items={highlightsList} finish={() => animate(false)} />;
   return (
     <ScrollView
       style={{ backgroundColor: '#f7f7f6' }}
@@ -516,7 +521,7 @@ export function GearScreen() {
               ) : stravaReady ? (
                 <>
                   <Text style={ui.title}>
-                    {strava.activityCount} activities · {strava.totalHours}h
+                    {strava.activityCount} synced · {strava.totalHours}h in the latest {strava.recentCount}
                   </Text>
                   <Text style={ui.meta}>{formatLatestActivity(strava.latestActivityDate)}</Text>
                   <Button label="Sync now" press={syncStrava} />
@@ -534,14 +539,13 @@ export function GearScreen() {
           ) : null}
           {screen === 'Units of measurement' ? (
             <>
-              <Text style={ui.meta}>
-                Distance and pace for recorded runs, rides and volume. Swimming stays in meters.
-              </Text>
+              <Text style={ui.meta}>Distance for runs, rides and volume. Swimming stays in meters.</Text>
               {['Miles', 'Kilometers'].map((v, i) =>
                 row(km === Boolean(i) ? 'check-circle' : 'circle', v, () =>
-                  update({ distance_unit: i ? 'km' : 'mi' }),
+                  update({ run_pace_unit: metricPace(meta) ? 'km' : 'mi', distance_unit: i ? 'km' : 'mi' }),
                 ),
               )}
+              <RunPace />
             </>
           ) : null}
           {screen === 'Notifications' ? (

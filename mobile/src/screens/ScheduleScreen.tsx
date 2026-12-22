@@ -25,7 +25,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { dateKey } from '../utils/history';
 import { useAuth } from '../auth/AuthProvider';
 
+import { runPaces } from '../utils/pace';
+import { useMetricPace } from '../components/RunPace';
 export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
+  const paceKm = useMetricPace();
   const km = useAuth().user?.user_metadata?.distance_unit === 'km';
   const a = x.stravaActivity,
     status = getCompletionStatus(x, m.completed),
@@ -34,7 +37,7 @@ export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
     <Pressable style={[ui.row, ui.line]} onPress={() => m.select(x.id)}>
       <Thumb sport={sport} />
       <View style={{ flex: 1, gap: 3 }}>
-        <Text style={ui.label}>{cleanTitle(x.title)}</Text>
+        <Text style={ui.label}>{runPaces(cleanTitle(x.title), paceKm)}</Text>
         <Text style={ui.meta}>
           {[
             formatMinutes(x.duration),

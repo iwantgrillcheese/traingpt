@@ -43,6 +43,7 @@ type StravaSummary = {
   connected: boolean;
   loading: boolean;
   activityCount: number;
+  recentCount: number;
   totalHours: number;
   runCount: number;
   bikeCount: number;
@@ -56,6 +57,12 @@ type CalendarDay = {
   inMonth: boolean;
 };
 
+const weeklyMinimum: Record<RaceType, number> = {
+  Sprint: 4,
+  Olympic: 5,
+  'Half Ironman (70.3)': 7,
+  'Ironman (140.6)': 8,
+};
 const raceTypes: RaceType[] = ['Sprint', 'Olympic', 'Half Ironman (70.3)', 'Ironman (140.6)'];
 const experiences: Experience[] = ['Beginner', 'Intermediate', 'Advanced'];
 const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -202,6 +209,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     connected: false,
     loading: true,
     activityCount: 0,
+    recentCount: 0,
     totalHours: 0,
     runCount: 0,
     bikeCount: 0,
@@ -246,6 +254,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         connected: Boolean(payload?.connected),
         loading: false,
         activityCount: Number(payload?.activityCount ?? payload?.recentActivityCount ?? 0),
+        recentCount: Number(payload.recentActivityCount ?? Math.min(payload.activityCount || 0, 180)),
         totalHours: Number(payload?.totalHours ?? 0),
         runCount: Number(payload?.runCount ?? 0),
         bikeCount: Number(payload?.bikeCount ?? 0),
@@ -417,10 +426,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     highlights.push({
       label: 'Activities imported',
       value: String(strava.activityCount),
-      detail: strava.totalHours + ' hours of training',
+      detail: strava.totalHours + ' hours in the latest ' + strava.recentCount + ' activities',
     });
   if (showHighlights && highlights.length)
-    return <Highlights items={highlights} finish={() => show(false)} />;
+    return <Highlights count={strava.recentCount} items={highlights} finish={() => show(false)} />;
   if (reveal !== null) return <Reveal id={reveal} finish={() => onPlanCreated?.()} />;
   if (generating)
     return (
@@ -479,13 +488,11 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     } else move(stepIndex + 1);
   }
   const hours = Number(maxHours);
+  const minimum = weeklyMinimum[raceType];
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[
-        ui.screen,
-        { paddingHorizontal: 24, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 14, gap: 16 },
-      ]}
+      style={[ui.screen, { paddingHorizontal: 24, paddingTop: insets.top + 16, gap: 16 }]}
     >
       <View style={ui.spread}>
         <Pressable
@@ -617,7 +624,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         ) : null}
         {step === 'hours' ? (
           <>
-            <View style={[ui.spread, { paddingVertical: 32 }]}>
+            <View style={[ui.spread, { paddingVertical: 16 }]}>
               {[-1, 0, 1].map((n) =>
                 n ? (
                   <Pressable
@@ -645,6 +652,16 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               minimumTrackTintColor={C.accent}
               onValueChange={(v) => setMaxHours(String(v))}
             />
+            <View style={{ gap: 5 }} accessibilityLiveRegion="polite">
+              <Text style={[ui.label, { color: hours < minimum ? '#985422' : C.accent }]}>
+                Suggested minimum · {minimum} hours/week
+              </Text>
+              <Text style={ui.meta}>
+                {hours < minimum
+                  ? 'Below the guide for ' + raceType + '. You can still continue with your limit.'
+                  : 'For ' + raceType + '. Peak weeks may need more time.'}
+              </Text>
+            </View>
             <View style={[ui.box, { backgroundColor: C.soft }]}>
               <Text style={ui.label}>Example training split</Text>
               <View style={ui.row}>
@@ -676,7 +693,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               <>
                 <Text style={ui.title}>Strava connected</Text>
                 <Text style={ui.num}>
-                  {strava.activityCount} activities · {strava.totalHours}h
+                  {strava.activityCount} synced · {strava.totalHours}h in the latest {strava.recentCount}
                 </Text>
                 {highlights.map((h, i) => (
                   <View key={i} style={ui.line}>
@@ -771,29 +788,31 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         ) : null}
       </ScrollView>
       {error ? <Text style={{ color: '#a63d3d' }}>{error}</Text> : null}
-      <Button
-        disabled={busy || !projectedWeeks || (step === 'strava' && strava.loading)}
-        color={step === 'strava' && !strava.connected ? '#cd4308' : undefined}
-        label={
-          step === 'strava' && !strava.connected
-            ? 'Connect with Strava'
-            : step === 'review'
-              ? 'Generate my plan  →'
-              : editing
-                ? 'Save changes'
-                : 'Continue  →'
-        }
-        press={() => {
-          if (step === 'strava') {
-            if (!strava.connected) {
-              connectStrava();
-              return;
-            }
-            allow(true);
+      <View style={{ paddingBottom: Math.max(24, insets.bottom + 12) }}>
+        <Button
+          disabled={busy || !projectedWeeks || (step === 'strava' && strava.loading)}
+          color={step === 'strava' && !strava.connected ? '#cd4308' : undefined}
+          label={
+            step === 'strava' && !strava.connected
+              ? 'Connect with Strava'
+              : step === 'review'
+                ? 'Generate my plan  →'
+                : editing
+                  ? 'Save changes'
+                  : 'Continue  →'
           }
-          forward();
-        }}
-      />
+          press={() => {
+            if (step === 'strava') {
+              if (!strava.connected) {
+                connectStrava();
+                return;
+              }
+              allow(true);
+            }
+            forward();
+          }}
+        />
+      </View>
     </KeyboardAvoidingView>
   );
 }

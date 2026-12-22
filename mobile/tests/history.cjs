@@ -58,3 +58,19 @@ test('preserves explicit purpose separately and never invents workout blocks',()
   assert.equal(focus(session),'Build aerobic endurance.')
   assert.deepEqual(breakdown(session),[{name:'Main Set',amount:'40 min',body:'easy'}])
 })
+
+const {runPaces,metricPace}=require('../src/utils/pace.ts')
+test('converts both ends of a planned run pace and leaves other measurements alone',()=>{
+  assert.equal(runPaces('35min easy at 6:27/km-7:07/km.',false),'35min easy at 10:23/mi-11:27/mi.')
+  assert.equal(runPaces('6:27–7:07 min/km',false),'10:23–11:27/mi')
+  assert.equal(runPaces('8:00 /mi',true),'4:58/km')
+  assert.equal(runPaces('5:00 per kilometer',false),'8:03/mi')
+  const unchanged='1:32/100m · 30 min · 4x400m · 10:15/mi · 1:05:00/km'
+  assert.equal(runPaces(unchanged,false),unchanged)
+})
+test('run pace falls back to distance until independently selected',()=>{
+  assert.equal(metricPace(),false)
+  assert.equal(metricPace({distance_unit:'km'}),true)
+  assert.equal(metricPace({distance_unit:'km',run_pace_unit:'mi'}),false)
+  assert.equal(metricPace({distance_unit:'mi',run_pace_unit:'km'}),true)
+})

@@ -12,7 +12,10 @@ import { WorkoutRow } from './ScheduleScreen';
 import { getCompletionStatus, normalizeSport, formatMinutes, formatDay, cleanTitle } from '../utils/training';
 import { value } from '../utils/history';
 import type { RootTabParamList } from '../types';
+import { runPaces } from '../utils/pace';
+import { useMetricPace } from '../components/RunPace';
 export function TodayScreen() {
+  const paceKm = useMetricPace();
   const m = useTraining(),
     nav = useNavigation<NavigationProp<RootTabParamList>>();
   const [choiceDay, pick] = useState<string | null>(null);
@@ -107,7 +110,7 @@ export function TodayScreen() {
           </Text>
           <Text style={[ui.head, ui.white]}>
             {x
-              ? cleanTitle(x.title)
+              ? runPaces(cleanTitle(x.title), paceKm)
               : m.paused
                 ? 'Training paused'
                 : m.error
@@ -151,8 +154,12 @@ export function TodayScreen() {
       </View>
       {x || next ? (
         <View style={[ui.line, { gap: 9, paddingTop: 2 }]}>
-          <Text style={ui.title}>{x ? 'Session focus' : 'Next session · ' + cleanTitle(next?.title)}</Text>
-          <Text style={[ui.meta, { fontSize: 15, lineHeight: 23 }]}>{focus(x || next!)}</Text>
+          <Text style={ui.title}>
+            {x ? 'Session focus' : 'Next session · ' + runPaces(cleanTitle(next?.title), paceKm)}
+          </Text>
+          <Text style={[ui.meta, { fontSize: 15, lineHeight: 23 }]}>
+            {runPaces(focus(x || next!), paceKm)}
+          </Text>
         </View>
       ) : null}
       {todays.length > 1 ? (
@@ -214,7 +221,7 @@ export function TodayScreen() {
       </Pressable>
       {adjust && x ? (
         <Panel title="Adjust today" close={() => show(false)}>
-          <Text style={ui.title}>{cleanTitle(x.title)}</Text>
+          <Text style={ui.title}>{runPaces(cleanTitle(x.title), paceKm)}</Text>
           <Text style={ui.meta}>
             Choose a time cap for this workout on this phone. The original plan stays available for
             comparison. Other workouts stay the same.
