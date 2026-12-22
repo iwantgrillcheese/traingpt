@@ -1,3 +1,4 @@
+import { contextSummary } from '../utils/contextSummary';
 import Slider from '@react-native-community/slider';
 import { Button } from '../components/Coast';
 import { ui, C, Gradient } from '../components/TrainingUI';
@@ -228,6 +229,21 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     [showHighlights, show] = useState(false),
     [include, allow] = useState(true);
   const [aiCoach, setCoach] = useState(false);
+  const [coachAvailable, setCoachAvailable] = useState(false);
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/finalize-plan', { method: 'GET' })
+      .then(async (response) => response.ok && (await response.json()).aiCoach === true)
+      .then((enabled) => {
+        if (active) setCoachAvailable(enabled);
+      })
+      .catch(() => {
+        /* Old servers only support POST. */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [reading, setReading] = useState(false);
   const [pool, setPool] = useState<string[]>([]);
   const [review, setReview] = useState<{
@@ -526,10 +542,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
           body: JSON.stringify({ notes: notes.trim() }),
         });
         const parsed = await response.json();
-        if (!response.ok || !parsed.context || !Array.isArray(parsed.summary))
+        if (!response.ok || !parsed.context)
           throw Error(parsed.error || 'Unable to review your notes. Retry or edit them.');
         Object.assign(context, parsed.context);
-        lines.push(...parsed.summary);
+        lines.push(...(Array.isArray(parsed.summary) ? parsed.summary : contextSummary(parsed.context)));
         extra.push(...(parsed.contextOnly || []));
         if (!lines.length && !extra.length) extra.push(notes.trim());
       }
@@ -894,18 +910,20 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               </Text>
               <Text style={[ui.num, ui.white]}>{raceType}</Text>
             </Gradient>
-            <View style={[ui.box, { gap: 8 }]}>
-              <View style={ui.spread}>
-                <Text style={ui.title}>AI coaching</Text>
-                <Switch accessibilityLabel="AI coaching" value={aiCoach} onValueChange={setCoach} />
+            {coachAvailable ? (
+              <View style={[ui.box, { gap: 8 }]}>
+                <View style={ui.spread}>
+                  <Text style={ui.title}>AI coaching</Text>
+                  <Switch accessibilityLabel="AI coaching" value={aiCoach} onValueChange={setCoach} />
+                </View>
+                <Text style={ui.meta}>
+                  Personalize the first two weeks, then review each Sunday and the evening before training.
+                  OpenAI receives your goals, notes, scheduled workouts and completion counts
+                  {stravaReady ? ' plus eight weeks of summarized Strava training' : ''}. Turn reviews off in
+                  Settings.
+                </Text>
               </View>
-              <Text style={ui.meta}>
-                Personalize the first two weeks, then review each Sunday and the evening before training.
-                OpenAI receives your goals, notes, scheduled workouts and completion counts
-                {stravaReady ? ' plus eight weeks of summarized Strava training' : ''}. Turn reviews off in
-                Settings.
-              </Text>
-            </View>
+            ) : null}
             {step === 'review' && athleteNotes && review?.source === athleteNotes ? (
               <View style={[ui.box, { gap: 10 }]}>
                 <Text style={ui.title}>Check your schedule rules</Text>

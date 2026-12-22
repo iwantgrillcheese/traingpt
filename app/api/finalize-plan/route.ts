@@ -608,3 +608,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Failed to generate plan" }, { status: 500 });
   }
 }
+
+// Clients hide the coaching option on older deployments.
+export async function GET() {
+  return Response.json({ aiCoach: Boolean(process.env.OPENAI_API_KEY && process.env.CRON_SECRET && process.env.SUPABASE_SERVICE_ROLE_KEY) }, {
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
