@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useRef } from 'react';
-import { View, Text, Pressable, StyleSheet, Animated, AccessibilityInfo } from 'react-native';
+import React, { memo, useEffect, useRef, useState } from 'react';
+import { View, Text, Pressable, Image, StyleSheet, Animated, AccessibilityInfo } from 'react-native';
 import Svg, { Path, Circle, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { LinearGradient as Shade } from 'expo-linear-gradient';
 import { normalizeSport } from '../utils/training';
@@ -17,6 +17,49 @@ export const sportColor: Record<string, string> = {
   Brick: '#897398',
   Session: '#7c8fa4',
 };
+// Relative focal points keep the athlete in view on narrow cards and square thumbnails.
+const photos = {
+  Swim: { source: require('../../assets/nordic/swim.jpg'), x: 0.81, y: 0.45 },
+  Run: { source: require('../../assets/nordic/run.jpg'), x: 0.87, y: 0.48 },
+  Bike: { source: require('../../assets/nordic/bike.jpg'), x: 0.84, y: 0.54 },
+  Strength: { source: require('../../assets/nordic/strength.jpg'), x: 0.72, y: 0.54 },
+};
+
+function WorkoutPhoto({ photo, small }: { photo: (typeof photos)[keyof typeof photos]; small?: boolean }) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const ratio = 756 / 498;
+  const width = Math.max(size.width, size.height * ratio) * (small ? 1.65 : 1);
+  const height = width / ratio;
+  const left = Math.max(
+    size.width - width,
+    Math.min(0, size.width * (small ? 0.5 : photo.x) - width * photo.x),
+  );
+  const top = Math.max(size.height - height, Math.min(0, size.height / 2 - height * photo.y));
+  return (
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { overflow: 'hidden', backgroundColor: '#192326' }]}
+      onLayout={({ nativeEvent: { layout } }) => setSize({ width: layout.width, height: layout.height })}
+    >
+      <Image
+        accessible={false}
+        source={photo.source}
+        fadeDuration={0}
+        resizeMode="cover"
+        style={width ? { position: 'absolute', width, height, left, top } : StyleSheet.absoluteFill}
+      />
+      {!small && (
+        <Shade
+          style={StyleSheet.absoluteFill}
+          colors={['#09111288', '#09111212']}
+          start={{ x: 0, y: 0.6 }}
+          end={{ x: 0.95, y: 0.4 }}
+        />
+      )}
+    </View>
+  );
+}
+
 const cache = new Map<string, string[]>();
 function waves(s: string, i: number, small: boolean, tall: boolean) {
   const key = [s, i, small, tall].join();
@@ -151,6 +194,10 @@ export function Art({
       a.stop();
     };
   }, [motion, v]);
+  const key = normalizeSport(sport);
+  if (!motion && !tall && key in photos) {
+    return <WorkoutPhoto photo={photos[key as keyof typeof photos]} small={small} />;
+  }
   const image = <Landscape sport={sport} small={small} tall={tall} />;
   return motion ? (
     <Animated.View
