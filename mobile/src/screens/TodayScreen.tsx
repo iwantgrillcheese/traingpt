@@ -1,3 +1,4 @@
+import { Coach } from '../components/Coach';
 import { Art, Button } from '../components/Coast';
 import { focus } from '../utils/workout';
 import { monday, shift, sum } from '../utils/history';
@@ -179,6 +180,19 @@ export function TodayScreen() {
             <Text style={ui.meta}>{formatDay(next.date)}</Text>
           </View>
           <WorkoutRow m={m} x={next} />
+          {day === m.today &&
+          !m.paused &&
+          m.plan?.coaching?.enabled &&
+          next.date === shift(m.today, 1) &&
+          next.coach?.message ? (
+            <Pressable style={{ marginVertical: 12 }} onPress={preview}>
+              <Coach
+                evening
+                title={next.coach.easy ? 'Tomorrow’s effort eased' : 'For tomorrow'}
+                message={next.coach.message}
+              />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       <Pressable onPress={() => nav.navigate('Fitness')} style={{ gap: 15 }}>

@@ -1,4 +1,5 @@
 export type SessionRow = {
+  coach?: {message:string;easy:boolean;mode:string;reviewed:string}|null;
   stravaActivity?: StravaActivityRow;
   training_paused?: boolean;
   id: string;
@@ -43,6 +44,7 @@ export type StravaActivityRow = {
 };
 
 export type PlanRow = {
+  coaching?: {strategy:string;enabled:boolean;personalized:number;requested:number}|null;
   id: string;
   user_id?: string;
   race_type?: string | null;

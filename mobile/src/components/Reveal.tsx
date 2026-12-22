@@ -1,3 +1,4 @@
+import { Coach } from './Coach';
 import { useState } from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,6 +49,23 @@ export function Reveal({ finish, id }: { finish: () => void; id: string }) {
             <Text style={ui.hint}>{m.plan?.race_date ? formatDay(m.plan.race_date) : 'Your race'}</Text>
             <Text style={[ui.num, ui.white]}>{m.plan?.race_type}</Text>
           </Gradient>
+          {m.plan?.coaching ? (
+            <>
+              <Coach
+                title="Your race strategy"
+                message={
+                  m.plan.coaching.strategy ||
+                  'AI review was unavailable. Your timed workouts are ready, and scheduled reviews will try again.'
+                }
+              />
+              {m.plan.coaching.strategy && m.plan.coaching.personalized < m.plan.coaching.requested ? (
+                <Text style={ui.meta}>
+                  AI personalized {m.plan.coaching.personalized} of {m.plan.coaching.requested} upcoming
+                  workouts. The others keep their original timed steps.
+                </Text>
+              ) : null}
+            </>
+          ) : null}
           <View style={ui.spread}>
             {[
               [starts.length, 'Training weeks'],

@@ -199,7 +199,7 @@ test('half marathon uses half-marathon targets', () => {
 });
 
 class AuthError extends Error {}
-async function finalize({ experience = "Intermediate", useStravaHistory, athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
+async function finalize({ coachFetch, experience = "Intermediate", useStravaHistory, athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
   const calls = [];
   const query = {};
   for (const method of ['select', 'eq', 'gte', 'order', 'limit']) query[method] = () => query;
@@ -209,6 +209,7 @@ async function finalize({ experience = "Intermediate", useStravaHistory, athlete
     return { data: null, error: { message: 'History unavailable' } };
   };
   const route = await load('app/api/finalize-plan/route.ts', {
+    fetch: coachFetch,
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/supabase/server': { AuthError, assertSameUser: () => {}, requireUser: async () => ({ id: 'athlete' }),
       createRouteSupabaseClient: async () => ({ from: table => { if (useStravaHistory === false) assert.notEqual(table, 'strava_activities'); return query; }, rpc: async (name, args) => {
@@ -216,10 +217,10 @@ async function finalize({ experience = "Intermediate", useStravaHistory, athlete
         return { data: persistError ? null : { plan_id: 'saved-plan', sessions_created: args.p_sessions.length }, error: persistError };
       } }),
     },
-  });
+  }, coachFetch ? { OPENAI_API_KEY: 'mock' } : {});
   const response = await route.POST(new Request('https://traingpt.co/api/finalize-plan', { method: 'POST', body: JSON.stringify({
     clientUserId: 'athlete', planType, raceType: raceType ?? (planType === 'running' ? 'Half Marathon' : 'Olympic'), raceDate,
-    maxHours, experience, useStravaHistory, restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
+    maxHours, experience, useStravaHistory, aiCoach: !!coachFetch, timeZone: "America/Los_Angeles", restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
   }) }));
   return { response, payload: await response.json(), calls };
 }
@@ -500,4 +501,126 @@ test('mobile limited pool selection reports a two-swim conflict without replacin
   assert.equal(response.status, 422);
   assert.match(payload.error, /2 swim sessions.*Wednesday/);
   assert.equal(calls.length, 0);
+});
+
+const coach = await load('utils/planCoach.ts');
+const coachResponse = (slots, format = 'original') => ({
+  strategy: 'Prioritize smooth running off the bike. Use easy days to reinforce a relaxed stride.',
+  focus: 'run',
+  workouts: slots.map(({ index }) => ({ index, why: 'Practice relaxed movement to improve efficiency.',
+    execution: 'Relax your shoulders and check that your breathing stays smooth.', format })),
+});
+function mockCoach(reply) {
+  return async (_, init) => {
+    const request = JSON.parse(init.body);
+    const input = JSON.parse(request.messages[1].content);
+    const content = JSON.stringify(reply(input));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
+  };
+}
+
+test('onboarding saves strategy and first fourteen days together and falls back per slot', async () => {
+  let input;
+  const options = { planType: 'triathlon', raceDate: iso(addDays(addWeeks(start, 15), 6)), useStravaHistory: false,
+    athleteNotes: 'Focus on running' };
+  const { response, calls } = await finalize({ ...options, coachFetch: mockCoach(data => {
+    input = data;
+    const result = coachResponse(data.slots);
+    result.workouts[0].execution = 'Run 999 minutes harder.';
+    return result;
+  }) });
+  assert.equal(response.status, 200);
+  assert.equal(input.preferences, options.athleteNotes);
+  assert.equal(input.signals, null);
+  const { p_plan: plan, p_sessions: sessions } = calls[0].args;
+  const c = plan.metadata.coaching;
+  assert.equal(c.focus, 'run');
+  assert.ok(c.requested > 4);
+  assert.equal(c.personalized, c.requested - 1);
+  assert.equal(sessions.filter(r => r.raw.coach).length, c.personalized);
+  for (const r of sessions.filter(r => r.raw.coach)) {
+    assert.ok(r.date >= c.started && r.date < coach.shiftDate(c.started, 14));
+    assert.ok(plan.days[r.date].some(s => s.details === r.structured_workout));
+    assert.match(r.details, /Relax your shoulders/);
+  }
+  const outage = await finalize({ ...options, coachFetch: async () => { throw Error('Timeout'); } });
+  assert.equal(outage.response.status, 200);
+  assert.equal(outage.calls[0].args.p_plan.metadata.coaching.personalized, 0);
+  assert.ok(outage.calls[0].args.p_sessions.every(s => s.sport === 'other' || s.structured_workout));
+});
+
+const now = new Date('2027-01-04T02:15:00Z');
+const config = coach.startCoach('America/Los_Angeles', true, now);
+const date = config.started, tomorrow = coach.shiftDate(date, 1);
+const details = 'Purpose: Run smoothly.\nWarm-up: 5 min jog\nMain set: 20 min controlled repeats.\nCool-down: 5 min walk\nIntensity: Threshold';
+const makeRow = () => ({ id: 's', status: 'planned', date: tomorrow, sport: 'run', duration: 30, title: 'Run Quality',
+  details, structured_workout: details, raw: { sport: 'run', title: 'Run Quality', durationMinutes: 30, type: 'run_quality', details } });
+const history = [1, 9, 16, 23, 30].map((days,i) => ({ name: 'Private route', start_date: new Date(+now-days*86400000).toISOString(),
+  moving_time: i ? 6000 : 9000, sport_type: 'Ride', distance: 40000 }));
+
+test('coach only eases eligible sessions with recent load evidence and no raw activity identifiers', async () => {
+  const row = makeRow();
+  const options = { config, mode: 'evening', date, params: {}, weeks: [{ phase: 'Build', days: { [tomorrow]: [row.raw] } }],
+    rows: [row], activities: history, now: +now, ask: input => {
+      assert.doesNotMatch(JSON.stringify(input), /Private route|start_date/);
+      return coachResponse(input.slots, 'easy');
+    } };
+  const { updates } = await coach.coachWorkouts(options);
+  assert.equal(updates.length, 1);
+  assert.match(updates[0].details, /20 min Replace/);
+  assert.doesNotMatch(updates[0].details, /Threshold/);
+  assert.equal(updates[0].raw.title, 'Run Easy');
+  for (const swap of [{ mode: 'initial' }, { activities: [] }, { config: { ...config, history: false } },
+    { weeks: [{...options.weeks[0], deload:true}] }, {weeks:[{...options.weeks[0],phase:'Taper'}]}]) {
+    assert.equal((await coach.coachWorkouts({ ...options, ...swap })).updates.length, 0);
+  }
+});
+
+test('Sunday review respects local day, consent, edits, completion, retries and pauses', async () => {
+  assert.equal(date, '2027-01-03');
+  let runs = 0, writes = 0, paused = false, completed = false;
+  const row = makeRow();
+  const plan = { planType: 'triathlon', params: {}, metadata: { timedWorkouts:true, coaching:{...config,history:false} },
+    weeks: [{phase:'Build', days:{[tomorrow]:[structuredClone(row.raw)]}}] };
+  const route = await load('app/api/coach-review/route.ts', { '@supabase/supabase-js': { createClient: () => {} } });
+  const {review} = await load('utils/coachReview.ts', {
+    fetch: mockCoach(input => { runs++; return coachResponse(input.slots); }) }, {OPENAI_API_KEY:'mock'});
+  assert.equal((await route.GET(new Request('https://example.org'))).status,401);
+  const db = { from: table => {
+    assert.notEqual(table,'strava_activities');
+    const q={select:()=>q,eq:()=>q,gte:()=>q,lte:()=>q,data:table==='sessions'?[row]:
+      table==='training_pauses'?(paused?[{status:'paused'}]:[]):completed?[{session_id:'s',status:'done'}]:[]};
+    return q;
+  },rpc:async (name,args)=>{
+    assert.equal(name,'apply_coached_sessions');
+    assert.equal(args.p_user,'athlete');
+    assert.equal(args.p_edits[0].raw.coach.mode,'weekly');
+    assert.equal(args.p_after.weeks[0].days[tomorrow][0].details,args.p_edits[0].details);
+    Object.assign(row,{raw:args.p_edits[0].raw,details:args.p_edits[0].details,structured_workout:args.p_edits[0].details});
+    writes++;
+    return {};
+  }};
+  const run = (time=now) => review(db,{id:'p',user_id:'athlete',plan},time);
+  await run(new Date(+now-3600000));
+  plan.metadata.coaching.enabled=false;await run();plan.metadata.coaching.enabled=true;
+  paused=true;await run();paused=false;
+  completed=true;await run();completed=false;
+  row.structured_workout='Manually edited';await run();row.structured_workout=details;
+  assert.equal(runs,0);
+  assert.equal(await run(),1);
+  assert.equal(await run(),0);
+  assert.equal(runs,1);
+  assert.equal(writes,1);
+});
+
+test('Sunday load adaptation replaces both the old intervals and stale duration',async()=>{
+  const {retimeChanges}=await load('utils/timedAdaptation.ts');
+  const row=makeRow();
+  const before={phase:'Build',days:{[tomorrow]:[row.raw]}};
+  const after=structuredClone(before);
+  Object.assign(after.days[tomorrow][0],{title:'Run Easy',type:'run_easy',durationMinutes:25});
+  const [edit]=retimeChanges(before,after,[row]);
+  assert.equal(edit.duration,25);
+  assert.doesNotMatch(edit.details,/Threshold|controlled repeats/);
+  assert.equal([...edit.details.matchAll(/: (\d+) min/g)].reduce((n,m)=>n+Number(m[1]),0),25);
 });

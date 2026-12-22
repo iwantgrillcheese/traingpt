@@ -95,7 +95,10 @@ function mainBlock(kind: string, sport: string, n: number, week: WeekJson, index
 
 // Convert only final, budget-adjusted slots. The converter retains each original
 // object as raw, shared by the week and flattened calendar until serialization.
-export function detailTriathlon(weeks: WeekJson[], rows: SessionRow[]) {
+export function detailTriathlon(
+  weeks: WeekJson[],
+  rows: Pick<SessionRow, 'date' | 'sport' | 'raw' | 'duration' | 'details' | 'structured_workout'>[],
+) {
   const byDate = new Map<string, number>();
   weeks.forEach((w, i) => Object.keys(w.days).forEach((d) => byDate.set(d, i)));
   let swimIndex = 0;

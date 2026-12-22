@@ -505,6 +505,29 @@ export function GearScreen() {
                 <Text style={ui.hint}>{m.plan?.race_date}</Text>
               </Gradient>
               {row('sliders', 'Training preferences')}
+              {m.plan?.coaching ? (
+                <View style={{ gap: 8 }}>
+                  <View style={ui.spread}>
+                    <Text style={ui.label}>AI coaching reviews</Text>
+                    <Switch
+                      accessibilityLabel="AI coaching reviews"
+                      value={m.plan.coaching.enabled}
+                      onValueChange={async (enabled) => {
+                        const { error } = await supabase.rpc('set_plan_coaching', {
+                          p_id: m.plan?.id,
+                          p_enabled: enabled,
+                        });
+                        if (error) Alert.alert('Could not update coaching', 'Please try again.');
+                        else await m.refresh();
+                      }}
+                    />
+                  </View>
+                  <Text style={ui.meta}>
+                    {m.plan.coaching.strategy ||
+                      'Your timed workouts stay available when AI reviews are off.'}
+                  </Text>
+                </View>
+              ) : null}
               {row('calendar', 'Manage training on the web', () =>
                 Linking.openURL('https://traingpt.co/schedule'),
               )}

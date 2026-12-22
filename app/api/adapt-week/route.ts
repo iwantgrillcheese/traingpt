@@ -1,3 +1,5 @@
+import { retimeChanges } from '@/utils/timedAdaptation';
+import type { Stored } from '@/utils/planCoach';
 import { assertAthleteContextHonored } from '@/utils/scheduleAthleteContext';
 import { dateIsPaused, trainingIsPaused, type TrainingPause } from '@/utils/trainingPause';
 import { sessionIsComplete } from '@/utils/sessionCompletion';
@@ -194,7 +196,7 @@ export async function GET(req: NextRequest) {
           .from('completed_sessions')
           .select('date, session_title, status, session_id, completed_at')
           .eq('user_id', planRow.user_id),
-        supabase
+        plan.metadata?.useStravaHistory === false ? { data: [], error: null } : supabase
           .from('strava_activities')
           .select('id, strava_id, sport_type, start_date, start_date_local, moving_time, distance, name')
           .eq('user_id', planRow.user_id)
@@ -229,7 +231,7 @@ export async function GET(req: NextRequest) {
 
       const raceDate = String(planRow.race_date ?? plan.params?.raceDate ?? '');
       const nextWeekIsRaceWeek = weekDates(nextWeek).includes(raceDate) || weekDates(nextWeek).includes(plan.params?.secondaryEvent?.raceDate ?? '');
-      const { data: nextSessions, error: nextSessionsError } = await supabase.from('sessions').select('id,date,title,status,strava_id')
+      const { data: nextSessions, error: nextSessionsError } = await supabase.from('sessions').select('id,date,title,status,strava_id,details,structured_workout,sport,raw,duration')
         .eq('user_id', planRow.user_id).eq('plan_id', planRow.id).in('date', weekDates(nextWeek));
       if (nextSessionsError) throw nextSessionsError;
 
@@ -262,6 +264,8 @@ export async function GET(req: NextRequest) {
 
       // ---- Persist ----
       if (changes.length) {
+        const before = plan.metadata?.timedWorkouts ? structuredClone(plan) : null;
+        const edits = before ? retimeChanges(nextWeek, adaptedWeek, (nextSessions ?? []) as Stored[]) : [];
         weeks[nextIndex] = adaptedWeek;
         plan.weeks = weeks;
 
@@ -271,60 +275,67 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const { error: planSaveError } = await supabase
-          .from('plans')
-          .update({ plan })
-          .eq('id', planRow.id)
-          .eq('user_id', planRow.user_id);
+        if (before) {
+          const { error } = await supabase.rpc('apply_coached_sessions', {
+            p_user: planRow.user_id, p_id: planRow.id, p_before: before, p_after: plan, p_edits: edits,
+          });
+          if (error) throw error;
+        } else {
+          const { error: planSaveError } = await supabase
+            .from('plans')
+            .update({ plan })
+            .eq('id', planRow.id)
+            .eq('user_id', planRow.user_id);
 
-        if (planSaveError) throw planSaveError;
+          if (planSaveError) throw planSaveError;
 
-        // Mirror onto sessions rows: match by date + sport, disambiguate by
-        // pre-adaptation title (changes carry from/to titles).
-        for (const change of changes) {
-          const originalTitle = change.change === 'downgraded_intensity' ? change.from : change.title;
+          // Mirror onto sessions rows: match by date + sport, disambiguate by
+          // pre-adaptation title (changes carry from/to titles).
+          for (const change of changes) {
+            const originalTitle = change.change === 'downgraded_intensity' ? change.from : change.title;
 
-          const { data: rows } = await supabase
-            .from('sessions')
-            .select('id, title')
-            .eq('user_id', planRow.user_id)
-            .eq('plan_id', planRow.id)
-            .eq('date', change.date)
-            .eq('sport', change.sport.toLowerCase());
+            const { data: rows } = await supabase
+              .from('sessions')
+              .select('id, title')
+              .eq('user_id', planRow.user_id)
+              .eq('plan_id', planRow.id)
+              .eq('date', change.date)
+              .eq('sport', change.sport.toLowerCase());
 
-          const candidates = Array.isArray(rows) ? rows : [];
-          const target =
-            candidates.length === 1
-              ? candidates[0]
-              : candidates.find(
-                  (row) => String(row.title ?? '').trim().toLowerCase() === originalTitle.trim().toLowerCase()
-                );
+            const candidates = Array.isArray(rows) ? rows : [];
+            const target =
+              candidates.length === 1
+                ? candidates[0]
+                : candidates.find(
+                    (row) => String(row.title ?? '').trim().toLowerCase() === originalTitle.trim().toLowerCase()
+                  );
 
-          if (!target?.id) continue;
+            if (!target?.id) continue;
 
-          // Pull the adapted session back out of the adapted week for details/duration.
-          const adaptedItems = (adaptedWeek.days?.[change.date] ?? []) as StructuredPlanSession[];
-          const adaptedSession = adaptedItems.find(
-            (item) =>
-              String(item?.sport ?? '').toLowerCase() === change.sport.toLowerCase() &&
-              String(item?.title ?? '').trim().toLowerCase() === change.title.trim().toLowerCase()
-          );
+            // Pull the adapted session back out of the adapted week for details/duration.
+            const adaptedItems = (adaptedWeek.days?.[change.date] ?? []) as StructuredPlanSession[];
+            const adaptedSession = adaptedItems.find(
+              (item) =>
+                String(item?.sport ?? '').toLowerCase() === change.sport.toLowerCase() &&
+                String(item?.title ?? '').trim().toLowerCase() === change.title.trim().toLowerCase()
+            );
 
-          if (!adaptedSession) continue;
+            if (!adaptedSession) continue;
 
-          await supabase
-            .from('sessions')
-            .update({
-              title: String(adaptedSession.title ?? change.title),
-              session_title: String(adaptedSession.title ?? change.title),
-              duration:
-                typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
-              details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
-              raw: adaptedSession,
-            })
-            .eq('id', target.id);
+            await supabase
+              .from('sessions')
+              .update({
+                title: String(adaptedSession.title ?? change.title),
+                session_title: String(adaptedSession.title ?? change.title),
+                duration:
+                  typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
+                details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
+                raw: adaptedSession,
+              })
+              .eq('id', target.id);
+          }
+
         }
-
         adapted += 1;
       } else {
         unchanged += 1;

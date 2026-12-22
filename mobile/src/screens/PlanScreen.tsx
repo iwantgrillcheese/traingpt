@@ -14,6 +14,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
@@ -226,6 +227,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     [reveal, ready] = useState<string | null>(null),
     [showHighlights, show] = useState(false),
     [include, allow] = useState(true);
+  const [aiCoach, setCoach] = useState(false);
   const [reading, setReading] = useState(false);
   const [pool, setPool] = useState<string[]>([]);
   const [review, setReview] = useState<{
@@ -245,6 +247,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
     .join('. ');
   const stravaReady = strava.connected && include;
   const magicSteps = generationSteps(stravaReady);
+  if (aiCoach) magicSteps.splice(-2, 2, 'Designing your race strategy', 'Personalizing your first two weeks');
   const calendarDays = useMemo(() => buildCalendarDays(calendarMonth), [calendarMonth]);
 
   const moveCalendarMonth = (offset: number) => {
@@ -412,6 +415,8 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
           twoADaysAllowed: false,
           clientUserId: user.id,
           useStravaHistory: stravaReady,
+          aiCoach,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       });
 
@@ -889,6 +894,18 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               </Text>
               <Text style={[ui.num, ui.white]}>{raceType}</Text>
             </Gradient>
+            <View style={[ui.box, { gap: 8 }]}>
+              <View style={ui.spread}>
+                <Text style={ui.title}>AI coaching</Text>
+                <Switch accessibilityLabel="AI coaching" value={aiCoach} onValueChange={setCoach} />
+              </View>
+              <Text style={ui.meta}>
+                Personalize the first two weeks, then review each Sunday and the evening before training.
+                OpenAI receives your goals, notes, scheduled workouts and completion counts
+                {stravaReady ? ' plus eight weeks of summarized Strava training' : ''}. Turn reviews off in
+                Settings.
+              </Text>
+            </View>
             {step === 'review' && athleteNotes && review?.source === athleteNotes ? (
               <View style={[ui.box, { gap: 10 }]}>
                 <Text style={ui.title}>Check your schedule rules</Text>

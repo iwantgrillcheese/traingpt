@@ -1,3 +1,4 @@
+import { startCoach, selectForReview, coachWorkouts } from '@/utils/planCoach';
 import { detailTriathlon } from '@/utils/timedWorkout';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
 import { AthleteContextConflict, assertAthleteContextHonored } from "@/utils/scheduleAthleteContext";
@@ -340,7 +341,9 @@ export async function POST(req: Request) {
     if (!isValidDate(raceDateParsed)) {
       return NextResponse.json({ ok: false, error: "Choose a valid race date." }, { status: 400 });
     }
-    const todayISO = formatISO(new Date(), { representation: "date" });
+    const useHistory = body.aiCoach === true ? body.useStravaHistory === true : body.useStravaHistory !== false;
+    const config = body.aiCoach === true ? startCoach(body.timeZone, useHistory) : null;
+    const todayISO = config?.started ?? formatISO(new Date(), { representation: "date" });
     if (String(raceDate) < todayISO) {
       return NextResponse.json({ ok: false, error: "Race date must be today or later." }, { status: 400 });
     }
@@ -361,7 +364,7 @@ export async function POST(req: Request) {
     const secondaryEvent = normalizeSecondaryEvent(body.secondaryEvent, { raceType, raceDate: String(raceDate), maxHours: weeklyHours });
     if (secondaryEvent && secondaryEvent.raceDate < todayISO) return NextResponse.json({ ok: false, error: 'Secondary race date must be today or later.' }, { status: 400 });
     const horizonDate = secondaryEvent && secondaryEvent.raceDate > raceDate ? secondaryEvent.raceDate : String(raceDate);
-    const startDate = startOfWeek(new Date(), { weekStartsOn: 1 });
+    const startDate = startOfWeek(parseISO(todayISO), { weekStartsOn: 1 });
     const totalWeeks = Math.max(1, differenceInCalendarWeeks(parseISO(horizonDate), startDate, { weekStartsOn: 1 }) + 1);
     if (totalWeeks > MAX_PLAN_WEEKS) {
       return NextResponse.json({ ok: false, error: `That race is more than ${MAX_PLAN_WEEKS} weeks away. Build the race-specific plan when you are closer.` }, { status: 400 });
@@ -375,7 +378,7 @@ export async function POST(req: Request) {
     });
 
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = body.useStravaHistory === false ? {data: [], error:null} : await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = !useHistory ? {data: [], error:null} : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -533,7 +536,26 @@ export async function POST(req: Request) {
     if (normalizedPlanType === "triathlon") {
       detailTriathlon(planForStorage.weeks, sessions);
       planForStorage.days = flattenWeekDays(planForStorage.weeks);
-      planForStorage.metadata = { ...planForStorage.metadata, timedWorkouts: true };
+      planForStorage.metadata = { ...planForStorage.metadata, timedWorkouts: true, useStravaHistory: useHistory };
+      if (config) {
+        const rows = selectForReview(sessions, config.started, "initial");
+        let personalized = 0;
+        try {
+          const result = await coachWorkouts({ config, mode: "initial", date: config.started,
+            params: userParams, weeks: planForStorage.weeks, rows, activities: stravaHistoryRows });
+          config.strategy = result.strategy;
+          config.focus = result.focus;
+          for (const {row, raw, details} of result.updates) {
+            Object.assign(row.raw, raw);
+            row.structured_workout = row.details = details;
+          }
+          personalized = result.updates.length;
+        } catch {
+          console.warn("[finalize-plan] coach unavailable, using timed sessions");
+        }
+        planForStorage.days = flattenWeekDays(planForStorage.weeks);
+        planForStorage.metadata.coaching = { ...config, personalized, requested: rows.length };
+      }
     }
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });

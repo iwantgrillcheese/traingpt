@@ -56,7 +56,7 @@ export function useTraining() {
       const [raw, completed, activityResult, plans, pauses] = await Promise.all([
         pages<SessionRow>(
           'sessions',
-          'id,user_id,plan_id,date,sport,title,duration,details,structured_workout,strava_id',
+          'id,user_id,plan_id,date,sport,title,duration,details,structured_workout,strava_id,coach:raw->coach',
           id,
           'date',
         ),
@@ -74,7 +74,7 @@ export function useTraining() {
         ).catch(() => null),
         supabase
           .from('plans')
-          .select('id,race_type,race_date')
+          .select('id,race_type,race_date,coaching:plan->metadata->coaching')
           .eq('user_id', id)
           .order('created_at', { ascending: false })
           .limit(1),
@@ -83,7 +83,7 @@ export function useTraining() {
       if (plans.error || pauses.error) throw Error();
       if (version.current !== seq) return;
       const windows = (pauses.data || []) as TrainingPause[];
-      const plan = plans.data?.[0] ?? null;
+      const plan = (plans.data?.[0] as PlanRow | undefined) ?? null;
       const active = raw
         .filter((x) => !plan || !x.plan_id || x.plan_id === plan.id || x.date < dateKey(new Date()))
         .reverse();

@@ -1,5 +1,6 @@
 {
   "crons": [
+    { "path": "/api/coach-review", "schedule": "15 * * * *" },
     {
       "path": "/api/send-email/upcoming-week",
       "schedule": "0 21 * * 0"

@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 const root = new URL('../../', import.meta.url);
 export async function load(path, mocks = {}, env = {}) {
-  const context = vm.createContext({ Response, Request, URL, AbortSignal, console, process: { env } });
+  const context = vm.createContext({ structuredClone, fetch: mocks.fetch, Response, Request, URL, AbortSignal, console, process: { env } });
   const cache = new Map();
   const pending = new Map();
   async function resolve(specifier, parent = root.href) {
