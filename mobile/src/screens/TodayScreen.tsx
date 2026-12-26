@@ -1,3 +1,5 @@
+import { VoiceCoach } from '../components/VoiceCoach';
+import { supabase } from '../lib/supabase';
 import { Art, Button } from '../components/Coast';
 import { focus } from '../utils/workout';
 import { monday, shift, sum } from '../utils/history';
@@ -57,6 +59,13 @@ export function TodayScreen() {
       Alert.alert('Unable to save the time change');
     }
   }
+  const upcoming = active.filter(s => s.plan_id === m.plan?.id && s.date >= m.today && s.date < shift(start,14));
+  const schedule = upcoming.map((s,slot) => ({
+    slot, date:s.date, sport:s.sport || '', title:s.title || '', minutes:s.duration || 0,
+    editable: !m.paused && !s.strava_id && !getCompletionStatus(s,m.completed) &&
+      (s.duration || 0) >= 20 && /^(swim (technique|endurance)|bike endurance|run easy|easy run)$/i.test(s.title || '') &&
+      upcoming.filter(other => other.date === s.date).length === 1,
+  }));
   const status = x ? getCompletionStatus(x, m.completed) : null;
   return (
     <Page model={m}>
@@ -100,6 +109,26 @@ export function TodayScreen() {
           </Pressable>
         ))}
       </View>
+      {m.plan && <VoiceCoach context={{today:m.today, planId:m.plan.id, schedule,
+        log:m.log.filter(e=>e.date >= shift(m.today,-27) && e.date <= m.today).slice(-60)
+          .map(e=>({date:e.date,sport:e.sport,minutes:Math.round(e.seconds/60),meters:e.meters,estimated:e.estimated}))}}
+        onReview={async draft => {
+          if (draft.kind !== 'week') throw Error('Invalid workout.');
+          const v = draft.value;
+          const session = upcoming[v.slot];
+          if (!session || !schedule[v.slot]?.editable) throw Error('Refresh your calendar and try again.');
+          const { error } = await supabase.rpc('apply_coach_change', {
+            p_session:session.id, p_expected:session.date, p_minutes:session.duration, p_date:v.date,
+            p_new_minutes:v.minutes, p_zone:Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          });
+          if (error) {
+            m.refresh();
+            throw Error('Could not confirm this change. Check your calendar, rest days and availability.');
+          }
+          m.refresh();
+          Alert.alert('Workout updated', session.title + ' · ' + v.date + ' · ' + v.minutes + ' min');
+        }}
+      />}
       <View style={[ui.dark, { padding: 22, minHeight: 230, justifyContent: 'space-between' }]}>
         <Art sport={x ? normalizeSport(x.sport) : 'Rest'} />
         <View style={{ gap: 8 }}>
