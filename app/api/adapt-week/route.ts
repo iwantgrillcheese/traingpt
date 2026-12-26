@@ -23,7 +23,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 import mergeSessionsWithStrava from '@/utils/mergeSessionWithStrava';
-import { adaptNextWeek, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
+import { adaptNextWeek, countShortSessions, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
 import type { GeneratedPlan, WeekJson } from '@/types/plan';
 
 export const runtime = 'nodejs';
@@ -234,6 +234,7 @@ export async function GET(req: NextRequest) {
       if (nextSessionsError) throw nextSessionsError;
 
       const inputs: AdaptationInputs = {
+        shortMatchedSessions: countShortSessions(merged),
         plannedCount,
         completedCount,
         complianceRatio,
