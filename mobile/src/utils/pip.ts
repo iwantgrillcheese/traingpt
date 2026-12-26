@@ -1,0 +1,56 @@
+// Small, self-contained vector poses shared by the call and the entry button.
+export type Pose = 'hello' | 'listen' | 'think' | 'talk' | 'ready' | 'quiet' | 'retry';
+export function pip(pose: Pose, frame: number) {
+  const ink = '#202a35',
+    shoe = '#ff7445',
+    face = '#fffef5';
+  const wave = Math.sin((frame * Math.PI) / 8);
+  const talking = pose === 'talk',
+    listen = pose === 'listen',
+    thinking = pose === 'think';
+  const blink = frame % 48 === 31;
+  const tilt = listen ? -12 + 2 * wave : thinking ? 9 : talking ? 3 * wave : -4;
+  const eyes = [-1, 1]
+    .map((side) => {
+      const x = 110 + side * 16 + (thinking ? 6 : listen ? -4 : 0),
+        y = 96 + (thinking ? -9 : 0);
+      return blink || pose === 'ready'
+        ? `<path d="M${x - 6} ${y}q6 -9 12 0"/>`
+        : `<ellipse cx="${x}" cy="${y}" rx="5" ry="${listen ? 11 : 9}" fill="${ink}" stroke="none"/><circle cx="${x + 1}" cy="${y - 4}" r="1.7" fill="white" stroke="none"/>`;
+    })
+    .join('');
+  const lift = 3 * wave;
+  const open = [3, 7, 10, 6, 2, 4, 7, 2][frame % 8];
+  const arm = pose === 'hello' || pose === 'ready' || listen;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="210" viewBox="0 0 220 210">
+  <ellipse cx="111" cy="188" rx="${60 + lift}" ry="6" fill="#dfe7eb"/>
+  <g fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5">
+  <path d="M93 ${140 + lift}Q96 163 83 174M127 ${140 + lift}Q123 163 137 174" stroke-width="7"/>
+  <path fill="${shoe}" d="M91 181H58Q52 166 74 166L80 163Q94 164 91 181ZM129 181H162Q168 166 146 166L140 163Q126 164 129 181Z"/>
+  <path d="M59 178H90M130 178H161M70 167l4 4M150 167l-4 4" stroke="${face}" stroke-width="3"/>
+  <g transform="translate(0 ${lift})">
+  <path d="M60 103Q31 111 39 138M160 103Q184 105 184 ${arm ? 80 : 134}" stroke-width="6"/>
+  <circle cx="40" cy="139" r="9" fill="${face}"/>
+  <g transform="rotate(${arm ? wave * 19 : 0} 184 89)">
+  <path fill="${face}" d="${arm ? 'M174 82Q164 62 175 69L179 72V59Q182 52 186 59L187 67Q195 54 197 64L194 79Q187 93 174 82Z' : 'M175 132a10 10 0 1 1 19 0q-8 17-19 0Z'}"/>
+  </g>
+  <g transform="rotate(${tilt} 110 96)">
+  <path d="M110 43V25" stroke-width="11"/>
+  <rect x="95" y="14" width="30" height="15" rx="6" fill="${shoe}"/>
+  <path d="M146 51l10-14 12 10-12 14" fill="#a3c6da"/>
+  <circle cx="110" cy="97" r="59" fill="#90b8d2"/>
+  <circle cx="110" cy="95" r="49" fill="${face}"/>
+  <path d="M110 54v6M69 95h4M147 95h4" stroke-width="3"/>
+  ${eyes}
+  ${listen ? '<path d="M82 79q6-7 15-4"/>' : ''}
+  ${
+    talking
+      ? `<ellipse cx="110" cy="116" rx="${6 + open / 2}" ry="${open}" fill="${ink}"/>`
+      : `<path d="${thinking ? 'M108 114q5-4 10-1' : pose === 'quiet' ? 'M102 115h16' : pose === 'retry' ? 'M103 119q7-7 14 0' : 'M100 113q10 12 20 0'}"/>`
+  }
+  </g>
+  ${thinking ? [0, 1, 2].map((i) => `<circle cx="${165 + 14 * i}" cy="${29 - 4 * Math.sin(frame * 0.5 - i)}" r="4" fill="${ink}" stroke="none"/>`).join('') : ''}
+  ${listen ? '<path d="M26 60l10 6M38 45l6 10M22 78h11" stroke="#e86437"/>' : ''}
+  ${pose === 'ready' ? '<path d="M27 59l8 9 16-23" stroke="#318563" stroke-width="6"/>' : ''}
+  </g></g></svg>`;
+}
