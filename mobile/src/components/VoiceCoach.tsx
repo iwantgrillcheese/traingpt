@@ -1,0 +1,249 @@
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Modal, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import Feather from '@expo/vector-icons/Feather';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { C, ui } from './TrainingUI';
+import { connectCoach, type CallContext } from '../lib/coachCall';
+import type { Draft } from '../utils/voiceDraft';
+
+type Props = {
+  context: CallContext;
+  onReview: (draft: Draft, history: boolean) => Promise<void>;
+};
+
+export function VoiceCoach({ context, onReview }: Props) {
+  const [open, show] = useState(false);
+  const [status, setStatus] = useState('');
+  const [caption, setCaption] = useState('');
+  const [error, setError] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [muted, mute] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [history, setHistory] = useState(false);
+  const session = useRef<ReturnType<typeof connectCoach> | null>(null);
+  const frozen = useRef(context);
+  const insets = useSafeAreaInsets();
+  const intake = !context.schedule;
+  function stop() {
+    session.current?.close();
+    session.current = null;
+    setStatus('');
+    mute(false);
+  }
+  function dismiss() {
+    if (saving) return;
+    stop();
+    show(false);
+    setCaption('');
+    setDraft(null);
+    setError('');
+  }
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && session.current) {
+        stop();
+        setError('Call ended when you left the app.');
+      }
+    });
+    return () => {
+      subscription.remove();
+      session.current?.close();
+    };
+  }, []);
+  function start() {
+    if (session.current) return;
+    setError('');
+    setCaption('');
+    setStatus('Preparing audio…');
+    frozen.current = context;
+    session.current = connectCoach(
+      { ...context, history },
+      {
+        status: setStatus,
+        caption: setCaption,
+        proposal: (value) => {
+          stop();
+          setDraft(value);
+        },
+        failed: (message) => {
+          stop();
+          setError(message);
+        },
+      },
+    );
+  }
+  async function approve() {
+    if (!draft || saving) return;
+    setSaving(true);
+    try {
+      if (
+        draft.kind === 'week' &&
+        JSON.stringify(frozen.current.schedule) !== JSON.stringify(context.schedule)
+      )
+        throw Error('The schedule changed. Start a new call.');
+      await onReview(draft, history);
+      show(false);
+      setDraft(null);
+      setCaption('');
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Refresh your plan and try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  const prior = draft?.kind === 'week' ? frozen.current.schedule?.[draft.value.slot] : null;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => show(true)}
+        style={[ui.row, { padding: 16, borderRadius: 20, backgroundColor: C.soft }]}
+      >
+        <Feather name="mic" size={20} color={C.accent} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={ui.label}>{intake ? 'Start with a conversation' : 'Talk to your coach'}</Text>
+          <Text style={ui.meta}>
+            {intake
+              ? 'Tell your AI coach about your race and goals'
+              : 'Discuss your progress or adjust a workout'}
+          </Text>
+        </View>
+        <Feather name="chevron-right" size={18} color={C.accent} />
+      </Pressable>
+      <Modal visible={open} animationType="slide" onRequestClose={dismiss}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: C.paper,
+            padding: 24,
+            paddingTop: insets.top + 16,
+            paddingBottom: insets.bottom + 20,
+            gap: 20,
+          }}
+        >
+          <View style={ui.spread}>
+            <Text style={ui.label}>TrainGPT / AI coach</Text>
+            <Pressable hitSlop={14} accessibilityLabel="Close coach" onPress={dismiss} disabled={saving}>
+              <Feather name="x" size={24} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ gap: 20, flexGrow: 1, justifyContent: 'center' }}>
+            <View
+              style={{
+                alignSelf: 'center',
+                borderRadius: 65,
+                width: 126,
+                height: 126,
+                backgroundColor: C.soft,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Feather
+                name={draft ? 'check' : muted ? 'mic-off' : status ? 'radio' : 'mic'}
+                size={38}
+                color={C.accent}
+              />
+            </View>
+            <Text style={[ui.head, { textAlign: 'center' }]}>
+              {draft ? 'Review together' : status || (intake ? 'What’s your goal?' : 'How’s training going?')}
+            </Text>
+            {draft?.kind === 'intake' ? (
+              <>
+                <Text style={ui.title}>
+                  {draft.value.event} · {draft.value.raceDate}
+                </Text>
+                <Text style={ui.label}>
+                  {draft.value.raceType} · {draft.value.target}
+                </Text>
+                <Text style={ui.label}>
+                  {draft.value.experience} · {draft.value.hours} h/week · {draft.value.restDay} off ·{' '}
+                  {draft.value.doubles ? 'Doubles allowed' : 'No doubles'}
+                </Text>
+                <Text style={ui.title}>{draft.value.notes}</Text>
+                <Text style={ui.meta}>
+                  Edit any field on the next screen before generating. Notes guide the coach. They don’t
+                  guarantee schedule restrictions.
+                </Text>
+              </>
+            ) : draft?.kind === 'week' ? (
+              <>
+                <Text style={ui.title}>{prior?.title}</Text>
+                <Text style={ui.label}>
+                  {prior?.date} · {prior?.minutes} min → {draft.value.date} · {draft.value.minutes} min
+                </Text>
+                <Text style={ui.title}>{draft.value.reason}</Text>
+                {prior?.date === draft.value.date && (
+                  <Text style={ui.meta}>Replaces this workout with easy aerobic work.</Text>
+                )}
+              </>
+            ) : status ? (
+              <Text style={[ui.title, { lineHeight: 27, textAlign: 'center' }]}>{caption}</Text>
+            ) : (
+              <>
+                <Text style={[ui.title, { lineHeight: 26 }]}>
+                  {intake
+                    ? 'Talk through your experience, the race you have in mind and what worries you. We’ll prepare a draft for you to review.'
+                    : 'Ask for feedback on your goal or propose moving or shortening one easy workout. You approve every change.'}
+                </Text>
+                {intake && context.history && (
+                  <View style={ui.spread}>
+                    <Text style={ui.label}>Share recent Strava volume</Text>
+                    <Switch value={history} onValueChange={setHistory} />
+                  </View>
+                )}
+                <Text style={ui.meta}>
+                  Starting a call streams microphone audio
+                  {intake
+                    ? history
+                      ? ' and eight weeks of training totals'
+                      : ''
+                    : ', plan notes, your schedule and recent training summaries'}{' '}
+                  to OpenAI. Calls end after 15 minutes. TrainGPT keeps no audio recording. Approved goals and
+                  notes are saved with your plan.
+                </Text>
+              </>
+            )}
+            {!!error && (
+              <Text accessibilityRole="alert" style={[ui.label, { color: C.orange }]}>
+                {error}
+              </Text>
+            )}
+          </ScrollView>
+          {!!status && (
+            <Pressable
+              onPress={() => {
+                session.current?.mute(!muted);
+                mute(!muted);
+              }}
+              style={{ padding: 14 }}
+            >
+              <Text style={[ui.label, { textAlign: 'center' }]}>
+                {muted ? 'Unmute microphone' : 'Mute microphone'}
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving}
+            onPress={draft ? approve : status ? dismiss : start}
+            style={{ backgroundColor: status ? C.orange : C.ink, padding: 19, borderRadius: 32 }}
+          >
+            <Text style={[ui.label, ui.white, { textAlign: 'center' }]}>
+              {saving
+                ? 'Saving…'
+                : draft
+                  ? intake
+                    ? 'Review plan settings'
+                    : 'Apply this change'
+                  : status
+                    ? 'End call'
+                    : 'Start voice call'}
+            </Text>
+          </Pressable>
+        </View>
+      </Modal>
+    </>
+  );
+}
