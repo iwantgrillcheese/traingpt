@@ -1,4 +1,4 @@
-import { applyStrategy, recentLoad } from '@/utils/coachStrategy';
+import { applyStrategy, recentLoad, periodize } from '@/utils/coachStrategy';
 import { requestCoachStrategy } from '@/utils/requestCoachStrategy';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
 import { AthleteContextConflict, assertAthleteContextHonored } from "@/utils/scheduleAthleteContext";
@@ -370,7 +370,7 @@ export async function POST(req: Request) {
     const startDateISO = formatISO(startDate, { representation: "date" });
     const primaryWeeks = Math.max(1, differenceInCalendarWeeks(raceDateParsed, startDate, { weekStartsOn: 1 }) + 1);
     const primaryMeta = buildPlanMeta(primaryWeeks, startDateISO);
-    const weekMeta: WeekMeta[] = totalWeeks === primaryWeeks ? primaryMeta : Array.from({ length: totalWeeks }, (_, index) => primaryMeta[index] ?? {
+    let weekMeta: WeekMeta[] = totalWeeks === primaryWeeks ? primaryMeta : Array.from({ length: totalWeeks }, (_, index) => primaryMeta[index] ?? {
       label: 'Week ' + (index + 1), startDate: safeDateISO(addWeeks(startDate, index)),
       phase: index < primaryWeeks + 2 ? 'Recovery' : 'Build', deload: index < primaryWeeks + 2 || (index + 1) % 4 === 0,
     });
@@ -450,7 +450,9 @@ export async function POST(req: Request) {
       athleteContext: confirmedContext,
     });
 
-    const strategy = await requestCoachStrategy(userParams, primaryWeeks, recentLoad(stravaHistoryRows, Date.now()));
+    const history = recentLoad(stravaHistoryRows, Date.now());
+    const strategy = await requestCoachStrategy(userParams, primaryWeeks, history);
+    if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
     let generatedWeeksRaw: WeekJson[];
     let scaffoldFirst = false;
 
