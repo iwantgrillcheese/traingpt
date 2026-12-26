@@ -418,8 +418,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         ready(payload.planId || '');
         const strategy = payload.plan?.metadata?.coachStrategy;
         if (strategy?.assessment) {
-          Alert.alert('Your training focus', [strategy.assessment, 'Base · ' + strategy.base.objective,
-            'Build · ' + strategy.build.objective, 'Peak · ' + strategy.peak.objective].join('\n\n'));
+          Alert.alert('Your training focus', [strategy.assessment, strategy.goalReview,
+            strategy.checkpoint && 'Checkpoint · ' + strategy.checkpoint, 'Base · ' + strategy.base.objective,
+            'Build · ' + strategy.build.objective, 'Peak · ' + strategy.peak.objective,
+            strategy.model && (strategy.fallback ? 'Backup strategy model · ' : 'Strategy model · ') + strategy.model].filter(Boolean).join('\n\n'));
         } else if (strategy === null) {
           Alert.alert('Your schedule is ready', 'The coaching assessment was unavailable. We used the standard progression.');
         }
