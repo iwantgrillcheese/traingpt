@@ -1,3 +1,5 @@
+import { applyStrategy, recentLoad } from '@/utils/coachStrategy';
+import { requestCoachStrategy } from '@/utils/requestCoachStrategy';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
 import { AthleteContextConflict, assertAthleteContextHonored } from "@/utils/scheduleAthleteContext";
 import { normalizeSecondaryEvent, integrateSecondaryEvent } from '@/utils/secondaryEvent';
@@ -374,7 +376,7 @@ export async function POST(req: Request) {
     });
 
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = body.useStravaHistory === false ? { data: [], error: null } : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -448,6 +450,7 @@ export async function POST(req: Request) {
       athleteContext: confirmedContext,
     });
 
+    const strategy = await requestCoachStrategy(userParams, primaryWeeks, recentLoad(stravaHistoryRows, Date.now()));
     let generatedWeeksRaw: WeekJson[];
     let scaffoldFirst = false;
 
@@ -466,6 +469,9 @@ export async function POST(req: Request) {
       scaffoldFirst = true;
     }
 
+    if (strategy && normalizedPlanType === "triathlon" && !secondaryEvent) {
+      generatedWeeksRaw = generatedWeeksRaw.map(week => applyStrategy(week, strategy));
+    }
     generatedWeeksRaw = integrateSecondaryEvent(generatedWeeksRaw, userParams);
     let generatedWeeks = generatedWeeksRaw.map((week, index) => normalizeGeneratedWeek(week, weekMeta[index]));
     let adjustedWeeks = 0;
@@ -486,6 +492,7 @@ export async function POST(req: Request) {
       weeks: generatedWeeks,
       days: flattenWeekDays(generatedWeeks),
       metadata: {
+        coachStrategy: strategy,
         generatedAt: new Date().toISOString(),
         totalWeeks,
         source: normalizedPlanType === "running" ? "finalize-plan-running-scaffold" : "finalize-plan-scaffold",
