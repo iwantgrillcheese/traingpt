@@ -1,3 +1,4 @@
+import { VoiceCoach } from '../components/VoiceCoach';
 import Slider from '@react-native-community/slider';
 import { Button } from '../components/Coast';
 import { ui, C, Gradient } from '../components/TrainingUI';
@@ -546,6 +547,25 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ gap: 13, paddingVertical: 13 }}
       >
+        {step === 'race' && !editing && <VoiceCoach
+          context={{ today: toDateKey(new Date()), history: strava.connected }}
+          onReview={async (draft, history) => {
+            if (draft.kind !== 'intake') throw Error('Please review your race details.');
+            const d = draft.value;
+            setRaceType(d.raceType);
+            setRaceDate(d.raceDate);
+            setCalendarMonth(parseDateKey(d.raceDate)!);
+            setExperience(d.experience);
+            setMaxHours(String(d.hours));
+            setRestDay(d.restDay);
+            setDoubles(d.doubles);
+            allow(history);
+            change([]);
+            setNotes([d.event, 'Goal · ' + d.target, d.notes].join('\n'));
+            edit(false);
+            move(6);
+          }}
+        />}
         <Text style={ui.head}>{titles[stepIndex]}</Text>
         <Text style={[ui.meta, { fontSize: 15, lineHeight: 22, marginBottom: 12 }]}>
           {step === 'review'
