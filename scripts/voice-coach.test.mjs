@@ -1,0 +1,183 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { load } from './helpers/load-ts.mjs';
+const { readDraft } = await load('mobile/src/utils/voiceDraft.ts');
+const today = '2026-12-21';
+const draft = {
+  raceType: 'Half Ironman (70.3)',
+  event: 'Oceanside',
+  target: '4:45',
+  raceDate: '2027-04-03',
+  experience: 'Advanced',
+  restDay: 'Tuesday',
+  hours: 11,
+  doubles: true,
+  notes: 'Worried about the hills',
+};
+const slots = [
+  { slot: 0, date: '2026-12-22', minutes: 60, editable: true },
+  { slot: 1, date: '2026-12-23', minutes: 45, editable: false },
+];
+test('spoken goal and preferences survive intake; invalid inputs never reach review', () => {
+  const parse = (overrides) => readDraft('draft_plan', JSON.stringify({ ...draft, ...overrides }), today);
+  assert.deepEqual(JSON.parse(JSON.stringify(parse({}).value)), draft);
+  for (const changes of [
+    { raceDate: today },
+    { raceDate: '2027-02-30' },
+    { hours: 25 },
+    { doubles: 'true' },
+    { restDay: 'Never' },
+    { experience: null },
+    { target: '' },
+  ])
+    assert.equal(parse(changes), null);
+  assert.equal(readDraft('draft_plan', JSON.stringify(draft), today, slots), null);
+  assert.equal(readDraft('draft_plan', '{', today), null);
+});
+test('only within-week moves to empty dates or strictly shorter workouts pass review', () => {
+  const parse = (changes) =>
+    readDraft(
+      'propose_change',
+      JSON.stringify({ slot: 0, date: '2026-12-24', minutes: 60, reason: 'Travel', ...changes }),
+      today,
+      slots,
+    );
+  assert.equal(parse({}).kind, 'week');
+  assert.equal(parse({ date: slots[0].date, minutes: 40 }).kind, 'week');
+  for (const change of [
+    { slot: 1 },
+    { slot: 2 },
+    { date: slots[1].date },
+    { date: '2026-12-28' },
+    { date: '2026-12-20' },
+    { minutes: 45 },
+    { date: slots[0].date, minutes: 65 },
+    { date: slots[0].date, minutes: 15 },
+  ])
+    assert.equal(parse(change), null);
+});
+test('SDP route rejects anonymous and non-audio sessions before contacting provider', async () => {
+  const route = await load(
+    'app/api/voice-coach/route.ts',
+    {
+      '@/lib/supabase/server': {
+        AuthError: class extends Error {},
+        createRouteSupabaseClient: async () => ({}),
+        requireUser: async () => ({ id: 'athlete' }),
+      },
+    },
+    { OPENAI_API_KEY: 'mock' },
+  );
+  const post = (token) =>
+    route.POST(
+      new Request('https://example.org', {
+        method: 'POST',
+        headers: token ? { authorization: 'Bearer mock' } : {},
+        body: JSON.stringify({ mode: 'intake', today, sdp: 'v=0 m=audio m=video' }),
+      }),
+    );
+  assert.equal((await post(false)).status, 401);
+  assert.equal((await post(true)).status, 400);
+});
+
+test('a mocked live call mutes, receives a draft, releases audio and never writes a plan', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const vm = await import('node:vm');
+  const context = vm.createContext({ setTimeout, clearTimeout, AbortController });
+  const requests = [],
+    sent = [],
+    events = {},
+    proposals = [];
+  let released = false,
+    closed = false;
+  const track = {
+    enabled: true,
+    stop() {
+      this.enabled = false;
+    },
+  };
+  const stream = {
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+    release: () => {
+      released = true;
+    },
+  };
+  const channel = {
+    addEventListener: (key, cb) => {
+      events[key] = cb;
+    },
+    send: (s) => sent.push(JSON.parse(s)),
+  };
+  class Peer {
+    addTrack() {}
+    addEventListener() {}
+    createDataChannel() {
+      return channel;
+    }
+    async createOffer() {
+      return { sdp: 'v=0 m=audio' };
+    }
+    async setLocalDescription() {}
+    async setRemoteDescription() {
+      events.open();
+    }
+    close() {
+      closed = true;
+    }
+  }
+  async function mock(values) {
+    const m = new vm.SyntheticModule(
+      Object.keys(values),
+      function () {
+        for (const [name, value] of Object.entries(values)) this.setExport(name, value);
+      },
+      { context },
+    );
+    await m.link(() => {});
+    await m.evaluate();
+    return m;
+  }
+  const rtc = await mock({ RTCPeerConnection: Peer, mediaDevices: { getUserMedia: async () => stream } });
+  const api = await mock({
+    apiFetch: async (url) => {
+      requests.push(url);
+      return new Response('answer');
+    },
+  });
+  const validator = await mock({ readDraft });
+  const source = await readFile(new URL('../mobile/src/lib/coachCall.ts', import.meta.url), 'utf8');
+  const m = new vm.SourceTextModule(stripTypeScriptTypes(source), {
+    context,
+    importModuleDynamically: () => rtc,
+  });
+  await m.link((name) => (name === './api' ? api : validator));
+  await m.evaluate();
+  const call = m.namespace.connectCoach(
+    { today },
+    { status() {}, caption() {}, proposal: (d) => proposals.push(d), failed: assert.fail },
+  );
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(sent[0]?.type, 'response.create');
+    call.mute(true);
+    assert.equal(track.enabled, false);
+    call.mute(false);
+    assert.equal(track.enabled, true);
+    events.message({
+      data: JSON.stringify({
+        type: 'response.done',
+        response: {
+          status: 'completed',
+          output: [{ type: 'function_call', name: 'draft_plan', arguments: JSON.stringify(draft) }],
+        },
+      }),
+    });
+    assert.equal(proposals[0].value.event, 'Oceanside');
+    assert.ok(released && closed && !track.enabled);
+    assert.deepEqual(requests, ['/api/voice-coach']);
+  } finally {
+    call.close();
+  }
+});
