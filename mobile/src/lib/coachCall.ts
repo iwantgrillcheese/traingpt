@@ -79,7 +79,10 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
       if (closed || typeof event.data !== 'string') return;
       try {
         const msg = JSON.parse(event.data);
-        if (msg.type === 'input_audio_buffer.speech_started') handlers.status('Listening');
+        if (msg.type === 'input_audio_buffer.speech_started') {
+          handlers.status('Listening');
+          handlers.caption('');
+        }
         if (msg.type === 'input_audio_buffer.speech_stopped') handlers.status('Thinking…');
         if (msg.type === 'response.created') words = '';
         if (msg.type === 'response.output_audio_transcript.delta') {
@@ -87,7 +90,9 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
           words += msg.delta;
           handlers.caption(words);
         }
-        if (msg.type === 'output_audio_buffer.stopped') handlers.status('Listening');
+        if (msg.type === 'output_audio_buffer.started') handlers.status('Coach speaking');
+        if (msg.type === 'output_audio_buffer.stopped' || msg.type === 'output_audio_buffer.cleared')
+          handlers.status('Listening');
         if (msg.type === 'error') return fail('The call encountered an error. Try again.');
         if (msg.type !== 'response.done') return;
         if (msg.response.status === 'failed') return fail('Coach unavailable. Try again later.');
