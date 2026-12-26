@@ -3,7 +3,10 @@
     "name": "Brick",
     "slug": "traingpt-mobile",
     "scheme": "traingpt",
-    "plugins": ["./plugins/withLocalReminders", "expo-notifications"],
+    "plugins": ["./plugins/withLocalReminders",  "expo-notifications", "./plugins/withVoiceOnly",
+      ["@config-plugins/react-native-webrtc", {
+        "microphonePermission": "TrainGPT uses your microphone during live AI coaching calls."
+      }]],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -18,6 +21,7 @@
       }
     },
     "android": {
+      "blockedPermissions": ["android.permission.CAMERA", "android.permission.SYSTEM_ALERT_WINDOW"],
       "package": "co.traingpt.app"
     },
     "extra": {
