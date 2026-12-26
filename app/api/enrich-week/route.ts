@@ -238,7 +238,7 @@ export async function POST(req: Request) {
 
     // Apply enriched details onto matching slots only. Anything unmatched or
     // invalid keeps its deterministic scaffold details.
-    const updates: Array<{ date: string; sport: string; title: string; details: string }> = [];
+    const updates: Array<{ date: string; sport: string; title: string; details: string; minutes?: number }> = [];
     let enrichedCount = 0;
 
     for (const [date, items] of Object.entries(week.days)) {
@@ -253,7 +253,7 @@ export async function POST(req: Request) {
         );
         if (match && validDetails(match.details)) {
           session.details = match.details.trim();
-          updates.push({ date, sport: String(session.sport ?? ''), title: String(session.title ?? ''), details: session.details });
+          updates.push({ date, minutes: session.durationMinutes, sport: String(session.sport ?? ''), title: String(session.title ?? ''), details: session.details });
           enrichedCount += 1;
         }
       }
@@ -286,12 +286,17 @@ export async function POST(req: Request) {
       }
     }
 
-    const { error: saveError } = await supabase
+    const save = supabase
       .from('plans')
       .update({ plan })
       .eq('id', planId)
       .eq('user_id', user.id);
 
+    const revision = plan.metadata?.coachRevision;
+    const { data: saved, error: saveError } = await (typeof revision === 'string'
+      ? save.eq('plan->metadata->>coachRevision', revision)
+      : save.is('plan->metadata->>coachRevision', null)).select('id').maybeSingle();
+    if (!saved && !saveError) return NextResponse.json({ ok: false, error: 'Plan changed' }, { status: 409 });
     if (saveError) {
       console.error('[enrich-week] failed to save plan JSON', saveError);
       return NextResponse.json({ ok: false, error: 'Failed to save enriched week' }, { status: 500 });
@@ -314,7 +319,10 @@ export async function POST(req: Request) {
           : candidates.find((r) => String(r.title ?? '').trim().toLowerCase() === update.title.trim().toLowerCase());
 
       if (target?.id) {
-        await supabase.from('sessions').update({ details: update.details }).eq('id', target.id);
+        const mirror = supabase.from('sessions').update({ details: update.details })
+          .eq('id', target.id).eq('date', update.date).eq('user_id', user.id);
+        if (update.minutes) mirror.eq('duration', update.minutes);
+        await mirror;
       }
     }
 
