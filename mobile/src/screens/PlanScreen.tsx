@@ -30,6 +30,7 @@ type Experience = 'Beginner' | 'Intermediate' | 'Advanced';
 type StepKey = 'race' | 'date' | 'experience' | 'hours' | 'strava' | 'notes' | 'review';
 
 type PlanScreenProps = {
+  onCancel?: () => void;
   onPlanCreated?: () => void;
 };
 
@@ -184,7 +185,7 @@ function buildCalendarDays(monthDate: Date): CalendarDay[] {
   });
 }
 
-export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
+export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const { user, signOut } = useAuth();
   const insets = useSafeAreaInsets();
   const initialRaceDate = useMemo(() => defaultRaceDate(), []);
@@ -491,7 +492,12 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
   }
   function forward() {
     if (step === 'review') {
-      generatePlan();
+      if (onCancel) {
+        Alert.alert('Replace your training plan?', 'Your new plan will replace the current schedule. Your Strava activities will stay connected.', [
+          { text: 'Keep editing', style: 'cancel' },
+          { text: 'Replace plan', style: 'destructive', onPress: () => void generatePlan() },
+        ]);
+      } else void generatePlan();
       return;
     }
     if (editing) {
@@ -510,10 +516,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         <Pressable
           disabled={busy}
           accessibilityLabel="Back"
-          onPress={() => (editing ? forward() : stepIndex ? move(stepIndex - 1) : signOut())}
+          onPress={() => (editing ? forward() : stepIndex ? move(stepIndex - 1) : onCancel ? onCancel() : signOut())}
           hitSlop={12}
         >
-          <Feather name={stepIndex ? 'chevron-left' : 'log-out'} size={21} />
+          <Feather name={stepIndex ? 'chevron-left' : onCancel ? 'x' : 'log-out'} size={21} />
         </Pressable>
         <Text style={ui.meta}>{stepIndex === 6 ? 'Review' : stepIndex + 1 + ' of 6'}</Text>
         {step === 'strava' || step === 'notes' ? (
@@ -570,7 +576,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         />}
         <Text style={ui.head}>{titles[stepIndex]}</Text>
         <Text style={[ui.meta, { fontSize: 15, lineHeight: 22, marginBottom: 12 }]}>
-          {step === 'review'
+          {step === 'review' && onCancel ? 'Your current schedule stays in place until you confirm the replacement.' : step === 'review'
             ? 'Generating saves your schedule. You can explore each week before opening Home.'
             : step === 'hours'
               ? 'Choose your maximum training time in a typical week.'
