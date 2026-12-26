@@ -1,3 +1,4 @@
+import { Pip } from './Pip';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Modal, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
@@ -100,9 +101,9 @@ export function VoiceCoach({ context, onReview }: Props) {
         onPress={() => show(true)}
         style={[ui.row, { padding: 16, borderRadius: 20, backgroundColor: C.soft }]}
       >
-        <Feather name="mic" size={20} color={C.accent} />
+        <Pip pose="hello" size={54} />
         <View style={{ flex: 1, gap: 3 }}>
-          <Text style={ui.label}>{intake ? 'Start with a conversation' : 'Talk to your coach'}</Text>
+          <Text style={ui.label}>{intake ? 'Meet Pip, your AI coach' : 'Talk to Pip'}</Text>
           <Text style={ui.meta}>
             {intake
               ? 'Tell your AI coach about your race and goals'
@@ -123,31 +124,41 @@ export function VoiceCoach({ context, onReview }: Props) {
           }}
         >
           <View style={ui.spread}>
-            <Text style={ui.label}>TrainGPT / AI coach</Text>
+            <Text style={ui.label}>TrainGPT / Pip · AI coach</Text>
             <Pressable hitSlop={14} accessibilityLabel="Close coach" onPress={dismiss} disabled={saving}>
               <Feather name="x" size={24} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={{ gap: 20, flexGrow: 1, justifyContent: 'center' }}>
-            <View
-              style={{
-                alignSelf: 'center',
-                borderRadius: 65,
-                width: 126,
-                height: 126,
-                backgroundColor: C.soft,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Feather
-                name={draft ? 'check' : muted ? 'mic-off' : status ? 'radio' : 'mic'}
-                size={38}
-                color={C.accent}
-              />
-            </View>
+            <Pip
+              size={draft ? 112 : 182}
+              animate={open}
+              pose={
+                error
+                  ? 'retry'
+                  : draft
+                    ? 'ready'
+                    : status === 'Coach speaking'
+                      ? 'talk'
+                      : muted
+                        ? 'quiet'
+                        : status === 'Listening'
+                          ? 'listen'
+                          : status
+                            ? 'think'
+                            : 'hello'
+              }
+            />
             <Text style={[ui.head, { textAlign: 'center' }]}>
-              {draft ? 'Review together' : status || (intake ? 'What’s your goal?' : 'How’s training going?')}
+              {draft
+                ? 'How does this look?'
+                : muted && status !== 'Coach speaking'
+                  ? 'Mic muted'
+                  : status === 'Coach speaking'
+                    ? 'Pip is talking'
+                    : status === 'Listening'
+                      ? 'I’m listening'
+                      : status || (intake ? 'Hi, I’m Pip.' : 'How’s training going?')}
             </Text>
             {draft?.kind === 'intake' ? (
               <>
@@ -179,12 +190,18 @@ export function VoiceCoach({ context, onReview }: Props) {
                 )}
               </>
             ) : status ? (
-              <Text style={[ui.title, { lineHeight: 27, textAlign: 'center' }]}>{caption}</Text>
+              caption ? (
+                <View
+                  style={{ backgroundColor: C.soft, padding: 18, borderRadius: 22, borderTopLeftRadius: 5 }}
+                >
+                  <Text style={[ui.title, { lineHeight: 27 }]}>{caption}</Text>
+                </View>
+              ) : null
             ) : (
               <>
                 <Text style={[ui.title, { lineHeight: 26 }]}>
                   {intake
-                    ? 'Talk through your experience, the race you have in mind and what worries you. We’ll prepare a draft for you to review.'
+                    ? 'Tell me which race you’re eyeing, what you’re aiming for and what makes you nervous. I’ll help you put a plan together.'
                     : 'Ask for feedback on your goal or propose moving or shortening one easy workout. You approve every change.'}
                 </Text>
                 {intake && context.history && (
@@ -239,7 +256,7 @@ export function VoiceCoach({ context, onReview }: Props) {
                     : 'Apply this change'
                   : status
                     ? 'End call'
-                    : 'Start voice call'}
+                    : 'Talk to Pip'}
             </Text>
           </Pressable>
         </View>
