@@ -29,14 +29,22 @@ export async function enrichPlanInBackground({
     for (let weekIndex = 0; weekIndex < totalWeeks; weekIndex++) {
       if (activeFor !== planId) return; // superseded by a newer plan
 
-      try {
-        await apiFetch('/api/enrich-week', {
-          method: 'POST',
-          body: JSON.stringify({ planId, weekIndex, clientUserId: userId }),
-        });
-      } catch (error) {
-        // Per-week failures are non-fatal; scaffold details remain complete.
-        console.error('[enrichPlan] week failed, continuing', { planId, weekIndex, error });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (activeFor !== planId) return;
+        try {
+          const response = await apiFetch('/api/enrich-week', {
+            method: 'POST',
+            body: JSON.stringify({ planId, weekIndex, clientUserId: userId }),
+          });
+          if (response.status === 401 || response.status === 403 || response.status === 404) return;
+          const result = await response.json();
+          if (response.ok && result.ok && !result.partial && !result.kept) break;
+          if (response.status === 429) return;
+        } catch {
+          // One retry for transient network failures.
+        }
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 2000));
+        else console.warn('[enrichPlan] standard details retained', { weekIndex });
       }
     }
   } finally {

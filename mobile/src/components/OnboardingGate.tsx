@@ -24,6 +24,7 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
   const { user } = useAuth();
   const [checkingPlan, setCheckingPlan] = useState(true);
   const [failed, fail] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const [hasPlan, setHasPlan] = useState(false);
 
   const checkForPlan = useCallback(async () => {
@@ -49,10 +50,12 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
   useEffect(() => {
     checkForPlan();
     const sub = DeviceEventEmitter.addListener('trainingPlanCleared', checkForPlan);
-    return () => sub.remove();
+    const start = DeviceEventEmitter.addListener('startNewPlan', () => setReplacing(true));
+    return () => { sub.remove(); start.remove(); };
   }, [checkForPlan]);
 
   const handlePlanCreated = useCallback(() => {
+    setReplacing(false);
     onPlanCreated?.();
     setHasPlan(true);
   }, [onPlanCreated]);
@@ -67,6 +70,7 @@ export function OnboardingGate({ children, onPlanCreated }: Props) {
         </Pressable>
       </View>
     );
+  if (replacing && hasPlan) return <PlanScreen onCancel={() => setReplacing(false)} onPlanCreated={handlePlanCreated} />;
   if (!hasPlan) return <PlanScreen onPlanCreated={handlePlanCreated} />;
   return <>{children}</>;
 }

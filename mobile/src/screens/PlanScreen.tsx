@@ -1,3 +1,4 @@
+import { VoiceCoach } from '../components/VoiceCoach';
 import Slider from '@react-native-community/slider';
 import { Button } from '../components/Coast';
 import { ui, C, Gradient } from '../components/TrainingUI';
@@ -29,6 +30,7 @@ type Experience = 'Beginner' | 'Intermediate' | 'Advanced';
 type StepKey = 'race' | 'date' | 'experience' | 'hours' | 'strava' | 'notes' | 'review';
 
 type PlanScreenProps = {
+  onCancel?: () => void;
   onPlanCreated?: () => void;
 };
 
@@ -183,7 +185,7 @@ function buildCalendarDays(monthDate: Date): CalendarDay[] {
   });
 }
 
-export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
+export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const { user, signOut } = useAuth();
   const insets = useSafeAreaInsets();
   const initialRaceDate = useMemo(() => defaultRaceDate(), []);
@@ -193,6 +195,8 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
   const [calendarMonth, setCalendarMonth] = useState(() => parseDateKey(initialRaceDate) ?? new Date());
   const [experience, setExperience] = useState<Experience>('Intermediate');
   const [maxHours, setMaxHours] = useState('8');
+  const [restDay, setRestDay] = useState('Monday');
+  const [twoADaysAllowed, setDoubles] = useState(false);
   const [notes, setNotes] = useState(() =>
     Object.entries(user?.user_metadata?.training_defaults || {})
       .filter(([, v]) => v)
@@ -380,10 +384,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
           raceDate,
           experience,
           maxHours: hours,
-          restDay: 'Monday',
+          restDay,
           planType: 'triathlon',
           athleteNotes: [...tags, notes.trim()].filter(Boolean).join('. ') || undefined,
-          twoADaysAllowed: false,
+          twoADaysAllowed,
           clientUserId: user.id,
           useStravaHistory: stravaReady,
         }),
@@ -413,6 +417,15 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
       setTimeout(() => {
         setGenerating(false);
         ready(payload.planId || '');
+        const strategy = payload.plan?.metadata?.coachStrategy;
+        if (strategy?.assessment) {
+          Alert.alert('Your training focus', [strategy.assessment, strategy.goalReview,
+            strategy.checkpoint && 'Checkpoint · ' + strategy.checkpoint, 'Base · ' + strategy.base.objective,
+            'Build · ' + strategy.build.objective, 'Peak · ' + strategy.peak.objective,
+            strategy.model && (strategy.fallback ? 'Backup strategy model · ' : 'Strategy model · ') + strategy.model].filter(Boolean).join('\n\n'));
+        } else if (strategy === null) {
+          Alert.alert('Your schedule is ready', 'The coaching assessment was unavailable. We used the standard progression.');
+        }
       }, 1600);
     } catch (err) {
       console.error('[PlanScreen] plan generation failed', err);
@@ -479,7 +492,12 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
   }
   function forward() {
     if (step === 'review') {
-      generatePlan();
+      if (onCancel) {
+        Alert.alert('Replace your training plan?', 'Your new plan will replace the current schedule. Your Strava activities will stay connected.', [
+          { text: 'Keep editing', style: 'cancel' },
+          { text: 'Replace plan', style: 'destructive', onPress: () => void generatePlan() },
+        ]);
+      } else void generatePlan();
       return;
     }
     if (editing) {
@@ -498,10 +516,10 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         <Pressable
           disabled={busy}
           accessibilityLabel="Back"
-          onPress={() => (editing ? forward() : stepIndex ? move(stepIndex - 1) : signOut())}
+          onPress={() => (editing ? forward() : stepIndex ? move(stepIndex - 1) : onCancel ? onCancel() : signOut())}
           hitSlop={12}
         >
-          <Feather name={stepIndex ? 'chevron-left' : 'log-out'} size={21} />
+          <Feather name={stepIndex ? 'chevron-left' : onCancel ? 'x' : 'log-out'} size={21} />
         </Pressable>
         <Text style={ui.meta}>{stepIndex === 6 ? 'Review' : stepIndex + 1 + ' of 6'}</Text>
         {step === 'strava' || step === 'notes' ? (
@@ -537,9 +555,28 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ gap: 13, paddingVertical: 13 }}
       >
+        {step === 'race' && !editing && <VoiceCoach
+          context={{ today: toDateKey(new Date()), history: strava.connected }}
+          onReview={async (draft, history) => {
+            if (draft.kind !== 'intake') throw Error('Please review your race details.');
+            const d = draft.value;
+            setRaceType(d.raceType);
+            setRaceDate(d.raceDate);
+            setCalendarMonth(parseDateKey(d.raceDate)!);
+            setExperience(d.experience);
+            setMaxHours(String(d.hours));
+            setRestDay(d.restDay);
+            setDoubles(d.doubles);
+            allow(history);
+            change([]);
+            setNotes([d.event, 'Goal · ' + d.target, d.notes].join('\n'));
+            edit(false);
+            move(6);
+          }}
+        />}
         <Text style={ui.head}>{titles[stepIndex]}</Text>
         <Text style={[ui.meta, { fontSize: 15, lineHeight: 22, marginBottom: 12 }]}>
-          {step === 'review'
+          {step === 'review' && onCancel ? 'Your current schedule stays in place until you confirm the replacement.' : step === 'review'
             ? 'Generating saves your schedule. You can explore each week before opening Home.'
             : step === 'hours'
               ? 'Choose your maximum training time in a typical week.'
@@ -718,6 +755,21 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
         ) : null}
         {step === 'notes' ? (
           <>
+            <Text style={ui.label}>Weekly rest day</Text>
+            <View style={[ui.row, { justifyContent: 'space-between' }]}>
+              {['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map(day => (
+                <Pressable key={day} accessibilityRole="radio" accessibilityLabel={day}
+                  accessibilityState={{ checked: restDay === day }} onPress={() => setRestDay(day)}
+                  style={{ flex: 1, paddingVertical: 14, borderRadius: 10, backgroundColor: restDay === day ? C.soft : 'transparent' }}>
+                  <Text style={[ui.label, { textAlign: 'center', fontSize: 13 }]}>{day.slice(0,3)}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: twoADaysAllowed }}
+              onPress={() => setDoubles(value => !value)} style={[ui.row, ui.line]}>
+              <Text style={[ui.label, { flex: 1 }]}>Allow two workouts a day</Text>
+              <Text style={ui.meta}>{twoADaysAllowed ? 'On' : 'Off'}</Text>
+            </Pressable>
             <TextInput
               multiline
               textAlignVertical="top"
@@ -767,7 +819,7 @@ export function PlanScreen({ onPlanCreated }: PlanScreenProps) {
               experience,
               hours + ' hours',
               stravaReady ? 'Connected' : 'Off',
-              [...tags, notes].filter(Boolean).join(' · ') || 'None',
+              [restDay + ' off', twoADaysAllowed ? 'Doubles allowed' : 'No doubles', ...tags, notes].filter(Boolean).join(' · '),
             ].map((t, i) => (
               <Pressable
                 key={i}

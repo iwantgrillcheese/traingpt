@@ -23,7 +23,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 import mergeSessionsWithStrava from '@/utils/mergeSessionWithStrava';
-import { adaptNextWeek, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
+import { adaptNextWeek, countShortSessions, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
 import type { GeneratedPlan, WeekJson } from '@/types/plan';
 
 export const runtime = 'nodejs';
@@ -234,6 +234,7 @@ export async function GET(req: NextRequest) {
       if (nextSessionsError) throw nextSessionsError;
 
       const inputs: AdaptationInputs = {
+        shortMatchedSessions: countShortSessions(merged),
         plannedCount,
         completedCount,
         complianceRatio,
@@ -271,13 +272,18 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const { error: planSaveError } = await supabase
+        const save = supabase
           .from('plans')
           .update({ plan })
           .eq('id', planRow.id)
           .eq('user_id', planRow.user_id);
 
+        const revision = plan.metadata?.coachRevision;
+        const { data: saved, error: planSaveError } = await (typeof revision === 'string'
+          ? save.eq('plan->metadata->>coachRevision', revision)
+          : save.is('plan->metadata->>coachRevision', null)).select('id').maybeSingle();
         if (planSaveError) throw planSaveError;
+        if (!saved) { skipped += 1; continue; }
 
         // Mirror onto sessions rows: match by date + sport, disambiguate by
         // pre-adaptation title (changes carry from/to titles).

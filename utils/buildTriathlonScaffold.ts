@@ -699,7 +699,10 @@ export function buildTriathlonWeekScaffold({
     used.add(swimEnduranceDay);
   }
 
-  if (shouldIncludeRunQuality(family, phase)) {
+  // Reserve a separate training day for the extra midweek run when doubles are off.
+  const roomForRun = userParams.twoADaysAllowed || !userParams.athleteContext ||
+    Object.values(days).filter(slots => slots.length).length < 7 - blocked.size;
+  if (roomForRun && shouldIncludeRunQuality(family, phase)) {
     const runQualityDay = chooseDay('run', 3, used);
     addSession(days, weekMeta.startDate, runQualityDay, makeSession(phase === 'build' || phase === 'peak' ? 'run_quality' : 'run_easy', 'run', phase === 'build' || phase === 'peak' ? 'Run Threshold' : 'Run Easy', getRunQualityDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
     used.add(runQualityDay);

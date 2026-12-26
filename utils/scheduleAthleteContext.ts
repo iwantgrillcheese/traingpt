@@ -113,7 +113,9 @@ export function scheduleAthleteContext(week: WeekJson, input: UserParams): WeekJ
     const candidates = group.candidates.map(date => ({ date, score: scoreFor(group, date) })).sort((a, b) => a.score - b.score || a.date.localeCompare(b.date));
     for (const candidate of candidates) {
       const existing = output[candidate.date];
-      // Two-a-day is a preference; pairing is permitted when needed, capped at two slots.
+      // A ride and its brick are already one bundle. Only short strength can join a separate slot.
+      if (existing.length && !params.twoADaysAllowed &&
+          ![...existing, ...group.items].some(s => s.sport === 'strength' && (s.durationMinutes ?? 0) <= 35)) continue;
       if (existing.length + group.items.length > 2 || group.items.some(s => existing.some(e => e.sport === s.sport))) continue;
       output[candidate.date] = [...existing, ...group.items];
       search(index + 1, score + candidate.score);
@@ -122,6 +124,19 @@ export function scheduleAthleteContext(week: WeekJson, input: UserParams): WeekJ
   };
   search(0, 0);
   if (!best) throw new AthleteContextConflict(`We could not fit every session in ${week.label} within your confirmed availability. Please add availability or revise the conflicting rules.`);
+  // When all non-conflicting dates are occupied, preserve minutes but remove
+  // intervals alongside a demanding recurring commitment.
+  for (const date of dates) {
+    if (!commitmentPenalty(params, dow(date))) continue;
+    best[date] = best[date].map(item => {
+      if (item.type !== 'run_quality' && item.type !== 'bike_quality') return item;
+      const run = item.type === 'run_quality';
+      const purpose = 'Maintain aerobic consistency around your other training.';
+      const coachNote = 'Keep this easy because of your other scheduled activity.';
+      return { ...item, title: run ? 'Run Easy' : 'Bike Endurance', type: run ? 'run_easy' : 'bike_endurance',
+        purpose, coachNote, intensity:'Easy', details:`Purpose: ${purpose}\nWorkout: ${item.durationMinutes}min conversational ${run?'run':'spin'}.\nIntensity: Easy.\nCoach note: ${coachNote}` };
+    });
+  }
   return { ...week, days: best };
 }
 

@@ -1,3 +1,4 @@
+import { applyStrategy, periodize, type Strategy } from '../utils/coachStrategy.ts';
 import { addDays, addWeeks, formatISO } from 'date-fns';
 import { buildTriathlonWeekScaffold } from '../utils/buildTriathlonScaffold.ts';
 import { enforceTriathlonScheduleConstraints } from '../utils/enforceTriathlonScheduleConstraints.ts';
@@ -60,14 +61,22 @@ for (const maxHours of [8, 12]) cases.push({
       context: { sportAvailability: { swim: ['Wednesday', 'Thursday'] }, recurringCommitments: [{ day: 'Tuesday', activity: 'Soccer in the evening' }], preferredLongRunDay: 'Sunday' } } },
 });
 
-const results = cases.map((c) => {
-  const weeksMeta = meta(c.weeks);
+const strategies: (Strategy | null)[] = [null];
+for (const progression of ['foundation','specific']) {
+  for (const focus of ['swim','bike','run','consistency'] as const) {
+    const block = { focus, objective: 'Practice', emphasis: 'strong' };
+    strategies.push({ assessment:'test', progression, base:block, build:block, peak:block });
+  }
+}
+const results = strategies.flatMap(strategy => cases.map((c) => {
+  const history = Array.from({length:8},()=>({swim:60,bike:Math.round(c.params.maxHours*30),run:90}));
+  const weeksMeta = strategy ? periodize(meta(c.weeks),strategy,c.params.experience ?? '',history,c.params.maxHours) : meta(c.weeks);
   const raceDate = iso(addDays(addWeeks(START, c.weeks - 1), 6));
   const params: UserParams = { ...c.params, raceDate };
   const ftp = params.bikeFTP;
   const raw = weeksMeta
     .map((m, i) => buildTriathlonWeekScaffold({ userParams: params, weekMeta: m, index: i, totalWeeks: c.weeks }))
-    .filter((w): w is WeekJson => !!w);
+    .filter((w): w is WeekJson => !!w).map(w=>strategy?applyStrategy(w,strategy):w);
   const scheduled = enforceTriathlonScheduleConstraints({
     weeks: raw,
     raceDate,
@@ -98,9 +107,9 @@ const results = cases.map((c) => {
     if (ftp != null && allItems.some(item => /bike|ride/i.test(text(item))) && !allItems.some(item => text(item).includes(`${Math.round(ftp * .65)}`) || text(item).includes('% FTP'))) ftpTargetMissing = true;
   }
 
-  const pass = validation.ok && budgetViolations.length === 0 && blockedViolations.length === 0 && !ftpTargetMissing;
+  const pass = validation.ok && !validation.warnings.some(w => w.includes("two-a-days are disabled")) && budgetViolations.length === 0 && blockedViolations.length === 0 && !ftpTargetMissing;
   return {
-    name: c.name,
+    name: c.name + (strategy ? ' ' + strategy.progression + ' ' + strategy.base.focus : ' baseline'),
     pass,
     validationScore: validation.score,
     errors: validation.errors,
@@ -112,7 +121,7 @@ const results = cases.map((c) => {
     movedSessions: scheduled.movedSessions,
     droppedSessions: scheduled.droppedSessions,
   };
-});
+}));
 
 for (const result of results) {
   console.log(`${result.pass ? 'PASS' : 'FAIL'} ${result.name} score=${result.validationScore} adjusted=${result.adjustedWeeks} moved=${result.movedSessions} dropped=${result.droppedSessions}`);

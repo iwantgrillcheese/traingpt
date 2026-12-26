@@ -1,3 +1,5 @@
+import { applyStrategy, recentLoad, periodize } from '@/utils/coachStrategy';
+import { requestCoachStrategy } from '@/utils/requestCoachStrategy';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
 import { AthleteContextConflict, assertAthleteContextHonored } from "@/utils/scheduleAthleteContext";
 import { normalizeSecondaryEvent, integrateSecondaryEvent } from '@/utils/secondaryEvent';
@@ -368,13 +370,13 @@ export async function POST(req: Request) {
     const startDateISO = formatISO(startDate, { representation: "date" });
     const primaryWeeks = Math.max(1, differenceInCalendarWeeks(raceDateParsed, startDate, { weekStartsOn: 1 }) + 1);
     const primaryMeta = buildPlanMeta(primaryWeeks, startDateISO);
-    const weekMeta: WeekMeta[] = totalWeeks === primaryWeeks ? primaryMeta : Array.from({ length: totalWeeks }, (_, index) => primaryMeta[index] ?? {
+    let weekMeta: WeekMeta[] = totalWeeks === primaryWeeks ? primaryMeta : Array.from({ length: totalWeeks }, (_, index) => primaryMeta[index] ?? {
       label: 'Week ' + (index + 1), startDate: safeDateISO(addWeeks(startDate, index)),
       phase: index < primaryWeeks + 2 ? 'Recovery' : 'Build', deload: index < primaryWeeks + 2 || (index + 1) % 4 === 0,
     });
 
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = body.useStravaHistory === false ? { data: [], error: null } : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -448,6 +450,9 @@ export async function POST(req: Request) {
       athleteContext: confirmedContext,
     });
 
+    const history = recentLoad(stravaHistoryRows, Date.now());
+    const strategy = await requestCoachStrategy(userParams, primaryWeeks, history);
+    if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
     let generatedWeeksRaw: WeekJson[];
     let scaffoldFirst = false;
 
@@ -466,6 +471,9 @@ export async function POST(req: Request) {
       scaffoldFirst = true;
     }
 
+    if (strategy && normalizedPlanType === "triathlon" && !secondaryEvent) {
+      generatedWeeksRaw = generatedWeeksRaw.map(week => applyStrategy(week, strategy));
+    }
     generatedWeeksRaw = integrateSecondaryEvent(generatedWeeksRaw, userParams);
     let generatedWeeks = generatedWeeksRaw.map((week, index) => normalizeGeneratedWeek(week, weekMeta[index]));
     let adjustedWeeks = 0;
@@ -486,6 +494,7 @@ export async function POST(req: Request) {
       weeks: generatedWeeks,
       days: flattenWeekDays(generatedWeeks),
       metadata: {
+        coachStrategy: strategy,
         generatedAt: new Date().toISOString(),
         totalWeeks,
         source: normalizedPlanType === "running" ? "finalize-plan-running-scaffold" : "finalize-plan-scaffold",
