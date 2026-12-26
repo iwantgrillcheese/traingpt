@@ -39,6 +39,7 @@ test('mocked assessment sees athlete data and falls back offline',async()=>{
   }}},{OPENAI_API_KEY:'mock'});
   const strategy=await mock.requestCoachStrategy({bikeFTP:260,experience:'Advanced'},14,[]);
   assert.equal(strategy.base.focus,'swim');
+  assert.equal(strategy.fallback,true);assert.equal(strategy.model,'gpt-4.1');
   assert.equal(JSON.parse(sent.messages[1].content).ftp,260);
 });
 test('two materially short matches reduce one hard session, protecting completed work and race week',()=>{
@@ -52,4 +53,37 @@ test('two materially short matches reduce one hard session, protecting completed
   assert.doesNotMatch(result.week.days.Tue[0].details,/Hard repeats/);
   for(const overrides of [{shortMatchedSessions:1},{nextWeekIsRaceWeek:true},{nextWeekDeload:true},{completedNextWeekSessions:[{date:'Tue',title:'Intervals'}]}])
     assert.equal(adaptNextWeek({nextWeek,inputs:{...inputs,...overrides}}).changes.length,0);
+});
+test('Astra uses Responses once and preserves goal feedback, ignoring injected fields',async()=>{
+ let request;
+ const mod=await load('utils/requestCoachStrategy.ts',{openai:{default:class {
+   responses={create:async body=>{request=body;return {output_text:JSON.stringify({...plan,goalReview:'Need recent splits',checkpoint:'Review the next brick',model:'forged'})}}};
+ }}},{OPENAI_API_KEY:'mock'});
+ const strategy=await mod.requestCoachStrategy({athleteNotes:'Oceanside 4:45',maxHours:10},16,[]);
+ assert.equal(request.model,'gpt-6.3-astra');
+ assert.equal(strategy.model,request.model);
+ assert.equal(request.store,false);
+ assert.equal(strategy.fallback,false);
+ assert.equal(JSON.parse(request.input).notes,'Oceanside 4:45');
+ assert.equal(strategy.goalReview,'Need recent splits');
+});
+test('base/build tradeoff depends on actual volume and preserves protected dates',async()=>{
+ const {periodize}=await load('utils/coachStrategy.ts');
+ const meta=Array.from({length:20},(_,i)=>({phase:i<8?'Base':i<16?'Build':i<18?'Peak':'Taper',deload:i%4===3,startDate:i}));
+ const history=Array(6).fill({swim:60,bike:250,run:100});
+ const count=(progression,exp='Advanced',logs=history)=> {
+   const result=periodize(meta,{...plan,progression},exp,logs,10);
+   assert.deepEqual([...result.slice(-4)],meta.slice(-4));
+   assert.ok(result.every((w,i)=>w.deload===meta[i].deload && w.startDate===i));
+   return result.filter(w=>w.phase==='Base').length;
+ };
+ assert.equal(count('foundation'),10);
+ assert.equal(count('specific'),6);
+ assert.equal(count('specific','Beginner'),8);
+ assert.equal(count('specific','Advanced',[]),8);
+ assert.equal(count('specific','Advanced',Array(6).fill({run:10,bike:0,swim:0})),8);
+});
+test('strong emphasis reallocates more than five minutes with no net growth',()=>{
+ const w={...week,days:{Tue:[workout('bike','bike_endurance',60)],Wed:[workout('swim','swim_endurance',60)]}};
+ assert.deepEqual([...minutes(applyStrategy(w,{...plan,base:{...plan.base,emphasis:'strong'}}))],[45,75]);
 });
