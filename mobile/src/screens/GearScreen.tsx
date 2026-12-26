@@ -120,17 +120,16 @@ export function GearScreen() {
   const clearPlanData = async () => {
     if (!user?.id) throw new Error('No signed-in user.');
 
-    const { error: completedError } = await supabase
-      .from('completed_sessions')
-      .delete()
-      .eq('user_id', user.id);
-    if (completedError) throw completedError;
-
-    const { error: sessionsError } = await supabase.from('sessions').delete().eq('user_id', user.id);
-    if (sessionsError) throw sessionsError;
-
-    const { error: plansError } = await supabase.from('plans').delete().eq('user_id', user.id);
-    if (plansError) throw plansError;
+    const planId = m.plan?.id;
+    const sessionId = m.sessions.find(s => s.plan_id === planId)?.id;
+    if (!planId || !sessionId) {
+      DeviceEventEmitter.emit('trainingPlanCleared');
+      throw Error('Refresh your training plan.');
+    }
+    const { error } = await supabase.rpc('reset_training_plan', {
+      p_plan_id: planId, p_session_id: sessionId,
+    });
+    if (error) throw error;
   };
 
   const clearStravaData = async () => {
@@ -241,7 +240,7 @@ export function GearScreen() {
 
     Alert.alert(
       'Reset training plan?',
-      'This removes your current plan, sessions, and completed session history. Your Strava connection and synced activities stay connected.',
+      'This archives your plan and removes its workouts, completions and pauses from the active calendar. Your Strava activities stay connected.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -504,6 +503,8 @@ export function GearScreen() {
                 <Text style={[ui.title, ui.white]}>{m.plan?.race_type}</Text>
                 <Text style={ui.hint}>{m.plan?.race_date}</Text>
               </Gradient>
+              {row('plus-circle', 'Start a new plan', () => DeviceEventEmitter.emit('startNewPlan'))}
+              <Text style={ui.meta}>Try a consultation with Pip. Your current plan stays until you confirm a replacement.</Text>
               {row('sliders', 'Training preferences')}
               {row('calendar', 'Manage training on the web', () =>
                 Linking.openURL('https://traingpt.co/schedule'),
