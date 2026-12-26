@@ -272,13 +272,18 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const { error: planSaveError } = await supabase
+        const save = supabase
           .from('plans')
           .update({ plan })
           .eq('id', planRow.id)
           .eq('user_id', planRow.user_id);
 
+        const revision = plan.metadata?.coachRevision;
+        const { data: saved, error: planSaveError } = await (typeof revision === 'string'
+          ? save.eq('plan->metadata->>coachRevision', revision)
+          : save.is('plan->metadata->>coachRevision', null)).select('id').maybeSingle();
         if (planSaveError) throw planSaveError;
+        if (!saved) { skipped += 1; continue; }
 
         // Mirror onto sessions rows: match by date + sport, disambiguate by
         // pre-adaptation title (changes carry from/to titles).
