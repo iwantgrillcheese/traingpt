@@ -326,6 +326,7 @@ export async function GET(req: NextRequest) {
               duration:
                 typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
               details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
+              ...(change.change === 'downgraded_intensity' ? { structured_workout: null } : {}),
               raw: adaptedSession,
             })
             .eq('id', target.id);
