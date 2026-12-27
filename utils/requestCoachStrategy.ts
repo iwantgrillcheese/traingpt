@@ -12,7 +12,7 @@ Do not invent race results, course facts, splits or injuries. If there is no tim
 export async function requestCoachStrategy(p: UserParams, weeks: number, recent: ReturnType<typeof recentLoad>) {
   if (!process.env.OPENAI_API_KEY || process.env.COACH_STRATEGY_ENABLED === 'false') return null;
   const input = JSON.stringify({
-    race: p.raceType, finishGoal:p.finishGoal, raceDate:p.raceDate, weeks, experience: p.experience, hours: p.maxHours,
+    assessment:p.assessment, race: p.raceType, finishGoal:p.finishGoal, raceDate:p.raceDate, weeks, experience: p.experience, hours: p.maxHours,
     ftp: p.bikeFTP, runPace: p.runPace, unit: p.paceUnit, swimPace: p.swimPace,
     history: p.stravaHistorySummary, weeklyMinutesNewestFirst: recent,
     notes: p.athleteNotes?.slice(0, 2000), priorities: p.coachingPriorities,

@@ -1,3 +1,6 @@
+import {TrainingReview} from '../components/TrainingReview';
+import {blankReview,events,levels,runOnly,parseNumbers,type Numbers} from '../utils/planReview';
+import {metricPace} from '../utils/pace';
 import { VoiceCoach } from '../components/VoiceCoach';
 import Slider from '@react-native-community/slider';
 import { Button } from '../components/Coast';
@@ -25,7 +28,7 @@ import { apiFetch } from '../lib/api';
 import { enrichPlanInBackground } from '../utils/enrichPlan';
 import { PlanGenerationExperience } from '../components/PlanGenerationExperience';
 
-type RaceType = 'Sprint' | 'Olympic' | 'Half Ironman (70.3)' | 'Ironman (140.6)';
+type RaceType = (typeof events)[number];
 type Experience = 'Beginner' | 'Intermediate' | 'Advanced';
 type StepKey = 'race' | 'date' | 'experience' | 'hours' | 'strava' | 'notes' | 'review';
 
@@ -60,12 +63,13 @@ type CalendarDay = {
 };
 
 const weeklyMinimum: Record<RaceType, number> = {
+  '5k': 3, '10k': 3, 'Half Marathon':4, Marathon:5,
   Sprint: 4,
   Olympic: 5,
   'Half Ironman (70.3)': 7,
   'Ironman (140.6)': 8,
 };
-const raceTypes: RaceType[] = ['Sprint', 'Olympic', 'Half Ironman (70.3)', 'Ironman (140.6)'];
+const raceTypes = events;
 const experiences: Experience[] = ['Beginner', 'Intermediate', 'Advanced'];
 const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -139,14 +143,14 @@ function generationSteps(hasStrava: boolean) {
     ? [
         'Reading your race goal',
         'Analyzing recent Strava activity',
-        'Balancing swim, bike, and run',
+        'Balancing training and recovery',
         'Placing key sessions on the calendar',
         'Assigning session points',
         'Unlocking Race Readiness',
       ]
     : [
         'Reading your race goal',
-        'Balancing swim, bike, and run',
+        'Balancing training and recovery',
         'Choosing a safe starting load',
         'Placing key sessions on the calendar',
         'Assigning session points',
@@ -191,6 +195,14 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const initialRaceDate = useMemo(() => defaultRaceDate(), []);
   const [stepIndex, setStepIndex] = useState(0);
   const [raceType, setRaceType] = useState<RaceType>('Half Ironman (70.3)');
+  const running=runOnly(raceType);
+  const [review,updateReview]=useState(blankReview);
+  const [numbers,editNumbers]=useState<Numbers>(()=>({
+    ftp:String(user?.user_metadata?.training_defaults?.['Bike FTP']||''),
+    css:String(user?.user_metadata?.training_defaults?.['Swim CSS']||''),
+    pace:String(user?.user_metadata?.training_defaults?.['Run threshold pace']||'').replace(/\s*\/\s*(mi|km)$/i,''),
+    unit:/\/\s*km$/i.test(user?.user_metadata?.training_defaults?.['Run threshold pace']||'')?'km':
+      /\/\s*mi$/i.test(user?.user_metadata?.training_defaults?.['Run threshold pace']||'')?'mi':metricPace(user?.user_metadata)?'km':'mi'}));
   const [raceDate, setRaceDate] = useState(initialRaceDate);
   const [calendarMonth, setCalendarMonth] = useState(() => parseDateKey(initialRaceDate) ?? new Date());
   const [experience, setExperience] = useState<Experience>('Intermediate');
@@ -201,7 +213,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const [goal,setGoal]=useState('');
   const [notes, setNotes] = useState(() =>
     Object.entries(user?.user_metadata?.training_defaults || {})
-      .filter(([, v]) => v)
+      .filter(([k, v]) => v && !['Bike FTP','Swim CSS','Run threshold','Run threshold pace'].includes(k))
       .map(([k, v]) => k + ' ' + v)
       .join('. '),
   );
@@ -371,6 +383,11 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       return;
     }
 
+    if(review.safety!=='clear'){
+      setError(review.safety==='hold'?'Training is on hold while restrictions are unresolved.':'Check training restrictions before building your plan.');return;
+    }
+    const metrics=parseNumbers(numbers,running);
+    if(metrics.error){setError(metrics.error);return;}
     setGenerating(true);
     setGenerationComplete(false);
     setGenerationStep(0);
@@ -387,8 +404,8 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
           experience,
           maxHours: hours,
           restDay,
-          planType: 'triathlon',
-          swimComfort: strongSwimmer && experience !== 'Beginner' ? 'strong' : undefined,
+          planType: running?'running':'triathlon', coachingReview:review, ...metrics,
+          swimComfort: !running && strongSwimmer && experience !== 'Beginner' ? 'strong' : undefined,
           finishGoal: goal.trim(),
           athleteNotes: [goal.trim() && "Goal · "+goal.trim(), ...tags, notes.trim()].filter(Boolean).join('. ') || undefined,
           twoADaysAllowed,
@@ -490,6 +507,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     </Pressable>
   );
   function move(i: number) {
+    if(i!==6)updateReview(r=>({...r,safety:r.safety==='hold'?'hold':'pending'}));
     setStepIndex(i);
     setError(null);
     setSuccess(null);
@@ -565,6 +583,10 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
             if (draft.kind !== 'intake') throw Error('Please review your race details.');
             const d = draft.value;
             setRaceType(d.raceType);
+            const level=(name?:string)=>levels.find(l=>l===name);
+            updateReview({...blankReview(),levels:{swim:level(d.swimLevel),bike:level(d.bikeLevel),run:level(d.runLevel)},safety:d.restrictions?.trim()?'hold':'pending'});
+            editNumbers(old=>({...old,ftp:d.ftp?.trim()||old.ftp,css:d.css?.trim()||old.css,
+              ...(d.runThreshold && (d.runUnit==='km'||d.runUnit==='mi')?{pace:d.runThreshold,unit:d.runUnit}:{})}));
             setRaceDate(d.raceDate);
             setCalendarMonth(parseDateKey(d.raceDate)!);
             setExperience(d.experience);
@@ -574,7 +596,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
             allow(history);
             change([]);
             setGoal(d.target);
-            setNotes([d.event, d.notes].join('\n'));
+            setNotes([d.event, d.notes,d.restrictions].filter(Boolean).join('\n'));
             edit(false);
             move(6);
           }}
@@ -598,6 +620,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
                   '1.5 km swim · 40 km bike · 10 km run',
                   '1.2 mi swim · 56 mi bike · 13.1 mi run',
                   '2.4 mi swim · 112 mi bike · 26.2 mi run',
+                  '5 km run','10 km run','21.1 km run','42.2 km run',
                 ][i],
                 raceType === r,
                 () => setRaceType(r),
@@ -775,7 +798,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
               <Text style={[ui.label, { flex: 1 }]}>Allow two workouts a day</Text>
               <Text style={ui.meta}>{twoADaysAllowed ? 'On' : 'Off'}</Text>
             </Pressable>
-            {experience !== 'Beginner' && <Pressable accessibilityRole="switch" accessibilityState={{checked:strongSwimmer}}
+            {!running && experience !== 'Beginner' && <Pressable accessibilityRole="switch" accessibilityState={{checked:strongSwimmer}}
               onPress={()=>setStrongSwimmer(v=>!v)} style={[ui.row,ui.line]}>
               <Text style={[ui.label,{flex:1}]}>I’m a strong swimmer with access to a metric pool for testing</Text>
               <Text style={ui.meta}>{strongSwimmer?'Yes':'Skip'}</Text>
@@ -848,6 +871,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
                 <Feather name="chevron-right" size={16} />
               </Pressable>
             ))}
+            <TrainingReview running={running} history={stravaReady} review={review} update={updateReview} numbers={numbers} edit={editNumbers} />
           </>
         ) : null}
       </ScrollView>

@@ -1,3 +1,6 @@
+import {applySessionTargets} from '@/utils/sessionTargets';
+import {parseNumbers} from '@/mobile/src/utils/planReview';
+import {assessPlan,applyBaseline} from '@/utils/planAssessment';
 import {calibrate} from '@/utils/calibration';
 import {evidence} from '@/mobile/src/utils/athleteEvidence';
 import {current,history as testHistory,clock} from '@/mobile/src/utils/fitness';
@@ -190,7 +193,7 @@ function parsePaceSeconds(value: unknown): number | null {
 }
 
 function explicitPaceUnit(value: unknown): PaceUnit | null {
-  const text = String(value ?? "").toLowerCase();
+  const text = String(value ?? "").toLowerCase().replace(/\/\s+/g,"/");
   if (text.includes("/km") || text.includes("per km")) return "km";
   if (text.includes("/mi") || text.includes("/mile") || text.includes("per mile") || text.includes("per mi")) return "mi";
   return null;
@@ -366,6 +369,10 @@ export async function POST(req: Request) {
     });
 
     const normalizedPlanType = normalizePlanType(planType);
+    if(body.coachingReview!==undefined){
+      const metrics=parseNumbers({ftp:String(explicitFtp??''),pace:String(runPace??''),css:String(swimPace??''),unit:paceUnit==='km'?'km':'mi'},normalizedPlanType==='running');
+      if(metrics.error)return NextResponse.json({ok:false,error:metrics.error},{status:400});
+    }
     const blockedDays = new Set([normalizeDayName(restDay), ...unavailableDaysResolved].filter(Boolean));
     if (blockedDays.size === 7) {
       return NextResponse.json({ ok: false, error: "Choose at least one available training day." }, { status: 400 });
@@ -409,6 +416,10 @@ export async function POST(req: Request) {
     });
 
     const history = recentLoad(stravaHistoryRows, Date.now());
+    const assessed=assessPlan(userParams,todayISO,history,tests,body.coachingReview);
+    if('error' in assessed)return NextResponse.json({ok:false,code:'REVIEW_REQUIRED',error:assessed.error},{status:422});
+    const {assessment}=assessed;
+    userParams.assessment=assessment;
     const strategy = await requestCoachStrategy(userParams, primaryWeeks, history);
     if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
     let generatedWeeksRaw: WeekJson[];
@@ -496,11 +507,14 @@ export async function POST(req: Request) {
       }
     }
 
+    const adjustments=applyBaseline(planForStorage.weeks,assessment);
+    planForStorage.metadata={...planForStorage.metadata,adjustments};
     calibrate(planForStorage.weeks, userParams, todayISO, history, {
       bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
       run: runPace ? todayISO : run?.date,
       swim: swimPace ? todayISO : swim?.date,
-    });
+    },assessment.eligible);
+    applySessionTargets(planForStorage.weeks,userParams,stravaHistoryRows,Date.now());
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
     const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
     if (!checked.ok) return NextResponse.json({ok:false,code:"PLAN_QUALITY_GATE_FAILED",error:"Benchmark scheduling failed validation. Your existing plan was not changed.",issues:checked.errors.slice(0,5)},{status:422});

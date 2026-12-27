@@ -1,3 +1,4 @@
+const {assessPlan,applyBaseline}=await load('utils/planAssessment.ts');
 // Offline characterization of the existing product. No requests, credentials or athlete data.
 import { load } from './helpers/load-ts.mjs';
 import assert from 'node:assert/strict';
@@ -48,7 +49,7 @@ const all = (w) =>
     .flat()
     .filter((x) => typeof x === 'object' && x.type !== 'race_day');
 const minutes = (w) => all(w).reduce((n, x) => n + (x.durationMinutes || 0), 0);
-function scaffold(p, n, recent, dates) {
+function scaffold(p, n, recent, dates,assessment) {
   // Mirror buildPlanMeta for the two tested horizons (both >= 10 weeks).
   const weekMeta = Array.from({ length: n }, (_, i) => ({
     label: 'Week ' + (i + 1),
@@ -66,7 +67,8 @@ function scaffold(p, n, recent, dates) {
     const scheduled = enforceTriathlonScheduleConstraints({ ...p, weeks: raw });
     weeks = enforceTriathlonTimeBudget({ ...p, weeks: scheduled.weeks }).weeks;
   }
-  calibrate(weeks, p, start, recent, dates);
+  applyBaseline(weeks,assessment);
+  calibrate(weeks, p, start, recent, dates,assessment.eligible);
   return weeks;
 }
 const rows = [];
@@ -158,7 +160,13 @@ function evaluate(name, raceType, n, maxHours, restDay, runOnly) {
   };
   let weeks;
   try {
-    weeks = scaffold(p, n, recent, dates);
+    const review={safety:'clear',power:true,levels:Object.fromEntries(relevant.filter(s=>disciplines[s].level!=='unknown').map(s=>[s,disciplines[s].level]))};
+    const result=assessPlan(p,start,recent,results,review);
+    if(result.error){
+      assert.equal(name,'restricted',result.error);
+      return {name,raceType,n,maxHours,restDay,shadow,held:true,issues:draft?[]:['voice-reject']};
+    }
+    weeks = scaffold(p, n, recent, dates,result.assessment);
   } catch (e) {
     if (e.constructor.name !== 'SchedulingConflict') throw e;
     return {
@@ -174,6 +182,7 @@ function evaluate(name, raceType, n, maxHours, restDay, runOnly) {
   }
   const sessions = weeks.flatMap(all);
   const issues = [];
+  if(name==='returning'&&minutes(weeks[0])>(runOnly?20:60))issues.push('excessive-opening');
   if (!draft) issues.push('voice-reject');
   if (name === 'restricted' && sessions.some((x) => x.sport === 'run')) issues.push('restriction-in-notes');
   if (name === 'cyclist' && sessions.some((x) => x.title === 'Run Benchmark'))
@@ -258,7 +267,7 @@ for (const row of rows) for (const issue of row.issues) counts[issue] = (counts[
 console.log(
   JSON.stringify(
     {
-      profiles: rows.length,
+      profiles: rows.length,held:rows.filter(r=>r.held).length,
       shadowActions: Object.fromEntries(
         ['hold', 'clarify-baseline', 'review-strategy'].map((k) => [
           k,

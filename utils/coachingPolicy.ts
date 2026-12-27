@@ -1,4 +1,4 @@
-// Shadow policy v1. No writes or model calls. Input is an athlete-reviewed snapshot.
+// Policy v1. No writes or model calls. Input is an athlete-reviewed snapshot.
 // Never treat unreviewed free text as an empty list of restrictions.
 import { current, history, type Result, type Sport } from '../mobile/src/utils/fitness.ts';
 
@@ -17,6 +17,7 @@ export type Snapshot = {
   disciplines: Partial<Record<Sport, Discipline>>;
   results: Result[];
   sharedHistory: boolean;
+  manualSports?: Sport[];
   response?: 'unusual-fatigue' | 'schedule-disruption' | 'comfortable';
   paused?: boolean;
 };
@@ -30,7 +31,7 @@ function validDate(x: string) {
 }
 function evidenceFor(a: Snapshot, s: Sport) {
   const d = a.disciplines[s];
-  const recent = a.sharedHistory ? d?.recentMinutes : undefined;
+  const recent = a.sharedHistory || a.manualSports?.includes(s) ? d?.recentMinutes : undefined;
   const complete = recent?.length === 4 && recent.every((n) => Number.isFinite(n) && n >= 0 && n <= 10080);
   const typical = complete ? [...recent].sort((a, b) => a - b) : undefined;
   const minutes = typical ? (typical[1] + typical[2]) / 2 : null;

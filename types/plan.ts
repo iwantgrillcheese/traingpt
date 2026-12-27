@@ -36,6 +36,7 @@ export type UserParams = {
   maxHours: number;         // max training hours per week
   restDay?: string;         // e.g., "Monday"
 
+  assessment?: import('../utils/planAssessment').Assessment;
   finishGoal?: string;
   // Metrics (optional)
   bikeFtp?: number;

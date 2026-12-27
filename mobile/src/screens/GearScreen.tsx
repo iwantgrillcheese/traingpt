@@ -577,7 +577,8 @@ export function GearScreen() {
               {screen === 'Training zones'
                 ? [
                     field('Bike FTP', 'Watts'),
-                    field('Run threshold', 'BPM'),
+                    field('Run threshold', 'Heart rate · BPM'),
+                    field('Run threshold pace', 'M:SS / km or M:SS / mi'),
                     field('Swim CSS', 'Min / 100 m'),
                   ]
                 : [

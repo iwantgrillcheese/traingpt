@@ -7,7 +7,7 @@ export function openingInstructions(week: boolean) {
   return `Speak only this greeting in English, exactly as written, then wait for the athlete to answer. “${greeting}”`;
 }
 
-const distances = ['Sprint', 'Olympic', 'Half Ironman (70.3)', 'Ironman (140.6)'] as const;
+import { events as distances } from './planReview';
 const levels = ['Beginner', 'Intermediate', 'Advanced'] as const;
 export type Intake = {
   event: string;
@@ -19,6 +19,14 @@ export type Intake = {
   restDay: string;
   doubles: boolean;
   notes: string;
+  ftp?:string;
+  css?:string;
+  runThreshold?:string;
+  runUnit?:string;
+  restrictions?:string;
+  runLevel?:string;
+  bikeLevel?:string;
+  swimLevel?:string;
 };
 export type Slot = {
   date: string;
@@ -59,6 +67,8 @@ export function readDraft(name: string, args: string, today: string, slots?: Slo
       ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].includes(v.restDay) &&
       validText(v.event) &&
       validText(v.target) &&
+      ['swimLevel','bikeLevel','runLevel'].every(k=>v[k]===undefined||['','new','returning','regular'].includes(v[k])) &&
+      ['ftp','css','runThreshold','runUnit','restrictions'].every(k=>v[k]===undefined||(typeof v[k]==='string'&&v[k].length<=200)) &&
       validText(v.notes, 1600)
     )
       return { kind: 'intake', value: v };
