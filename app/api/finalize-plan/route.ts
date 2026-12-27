@@ -1,6 +1,6 @@
 import {applySessionTargets} from '@/utils/sessionTargets';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
-import {assessPlan,applyBaseline} from '@/utils/planAssessment';
+import {assessPlan,applyBaseline,recentLongest} from '@/utils/planAssessment';
 import {calibrate} from '@/utils/calibration';
 import {evidence} from '@/mobile/src/utils/athleteEvidence';
 import {current,history as testHistory,clock} from '@/mobile/src/utils/fitness';
@@ -507,7 +507,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const adjustments=applyBaseline(planForStorage.weeks,assessment);
+    const adjustments=applyBaseline(planForStorage.weeks,assessment,recentLongest(stravaHistoryRows,Date.now()));
     planForStorage.metadata={...planForStorage.metadata,adjustments};
     calibrate(planForStorage.weeks, userParams, todayISO, history, {
       bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
