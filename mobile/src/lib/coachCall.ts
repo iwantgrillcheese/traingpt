@@ -68,7 +68,7 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
       if (closed) return;
       clearTimeout(deadline);
       handlers.status('Connected');
-      respond();
+      send({type:'response.create',response:{instructions:'Start in English. Introduce yourself briefly as Pip, use the session context and ask one useful opening question in English.'}});
     });
     listen(channel, 'close', () => fail('Call disconnected.'));
     listen(peer, 'connectionstatechange', () => {
