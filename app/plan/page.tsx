@@ -1,5 +1,6 @@
 "use client";
 
+import {blankReview,levels,disciplines} from "@/mobile/src/utils/planReview";
 import Link from "next/link";
 import { AthleteContextReview } from "@/components/AthleteContextReview";
 import type { ConfirmedAthleteContext, InterpretedAthleteContext } from "@/types/athleteContext";
@@ -379,6 +380,8 @@ function PlanPageContent() {
   const syncStartedRef = useRef(false);
 
   const [activeStep, setActiveStep] = useState(0);
+  const [review,updateReview]=useState(blankReview);
+  const [shareHistory,share]=useState(true);
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [hasPlan, setHasPlan] = useState(false);
@@ -397,6 +400,9 @@ function PlanPageContent() {
   const [statusLine, setStatusLine] = useState("");
 
   const currentStep = STEPS[activeStep];
+  useEffect(()=>{
+    if(currentStep.key!=="review")updateReview(r=>r.safety==="clear"?{...r,safety:"pending"}:r);
+  },[currentStep.key]);
   const isRunPlan = isRunningRace(form.raceType);
 
   const stravaConnectHref = useMemo(() => {
@@ -556,10 +562,7 @@ function PlanPageContent() {
           maxHours:
             params.maxHours != null ? String(params.maxHours) : prev.maxHours,
           restDay: params.restDay ?? prev.restDay,
-          bikeFTP:
-            params.bikeFtp != null ? String(params.bikeFtp) : prev.bikeFTP,
-          runPace: params.runPace ?? prev.runPace,
-          swimPace: params.swimPace ?? prev.swimPace,
+          // Prior plan values may be expired. Use dated results unless reconfirmed here.
           paceUnit: params.paceUnit ?? prev.paceUnit,
           preferredLongRideDay:
             params.preferredLongRideDay ?? prev.preferredLongRideDay,
@@ -710,6 +713,7 @@ function PlanPageContent() {
 
   const submitPlan = async () => {
     setError("");
+    if(review.safety!=="clear"){setError(review.safety==="hold"?"Planning is on hold while training restrictions are unresolved.":"Review training restrictions first.");return;}
     if (form.athleteNotes.trim() && form.athleteContext?.sourceNotes !== form.athleteNotes.trim()) {
       setActiveStep(STEPS.findIndex(s => s.key === "notes")); setError("Review and confirm your comments before generating."); return;
     }
@@ -768,9 +772,11 @@ function PlanPageContent() {
           experience: form.experience,
           maxHours: Number(form.maxHours),
           restDay: form.restDay || "Monday",
-          bikeFTP: form.bikeFTP || undefined,
+          coachingReview:review,
+          useStravaHistory:stravaConnected && shareHistory,
+          bikeFTP: isRunPlan ? undefined : form.bikeFTP || undefined,
           runPace: form.runPace || undefined,
-          swimPace: form.swimPace || undefined,
+          swimPace: isRunPlan ? undefined : form.swimPace || undefined,
           paceUnit: form.paceUnit,
           planType,
           preferencesText,
@@ -1297,9 +1303,7 @@ function PlanPageContent() {
                     Optional performance metrics
                   </h3>
                   <p className="mt-1 text-sm leading-6 text-[#6B7280]">
-                    Manual values override Strava estimates. Leave these blank
-                    if you want TrainGPT to infer what it can from recent
-                    activity data.
+                    Enter only current thresholds. Blank fields use recent confirmed tests when available, otherwise perceived effort.
                   </p>
                   <div className="mt-5 grid gap-4 sm:grid-cols-3">
                     <div>
@@ -1391,6 +1395,29 @@ function PlanPageContent() {
 
             {currentStep.key === "review" ? (
               <div className="space-y-6">
+                <section className="space-y-4 rounded-3xl border border-zinc-200 p-5">
+                  <h3 className="font-semibold">Your starting point</h3>
+                  {stravaConnected && <label className="block text-sm"><input type="checkbox" checked={shareHistory} onChange={e=>share(e.target.checked)}/> Use Strava history for this plan</label>}
+                  <p className="text-sm text-zinc-600">Correct recent training if needed. Enter typical weekly minutes over the last four weeks. Leave unknowns blank.</p>
+                  {disciplines.filter(s=>!isRunPlan||s==="run").map(s=>
+                    <div key={s} className="flex flex-wrap items-center gap-3 text-sm">
+                      <strong className="w-14 capitalize">{s}</strong>
+                      <select className="rounded-xl border p-2" aria-label={s+" experience"} value={review.levels[s]||""} onChange={e=>{
+                        const level=levels.find(l=>l===e.target.value);
+                        updateReview({...review,levels:{...review.levels,[s]:level}});
+                      }}>
+                        <option value="">Use available history</option>
+                        {levels.map(l=><option key={l} value={l}>{l}</option>)}
+                      </select>
+                      <input className="w-28 rounded-xl border p-2" placeholder="Minutes" aria-label={s+" weekly minutes"} inputMode="numeric" maxLength={4} value={review.minutes[s]||""} onChange={e=>updateReview({...review,minutes:{...review.minutes,[s]:e.target.value}})}/>
+                    </div>)}
+                  {!isRunPlan && <label className="block text-sm"><input type="checkbox" checked={review.power} onChange={e=>updateReview({...review,power:e.target.checked})}/> I can measure bike power</label>}
+                  <fieldset className="space-y-2 text-sm">
+                    <legend className="font-medium">Any activity you need to avoid for health or injury reasons?</legend>
+                    {(["clear","hold"] as const).map(k=><label key={k} className="mr-4 inline-block"><input type="radio" name="restrictions" checked={review.safety===k} onChange={()=>updateReview({...review,safety:k})}/> {k==="hold"?"Yes or unsure":"No restrictions"}</label>)}
+                    {review.safety==="hold"&&<p>We’ll hold off until your restrictions are resolved.</p>}
+                  </fieldset>
+                </section>
                 <div className="rounded-3xl border border-[#E3E0D8] bg-[#F7F6F2] p-5">
                   <h3 className="text-sm font-semibold text-[#101114]">
                     Your plan will be built around
@@ -1474,3 +1501,4 @@ export default function PlanPage() {
     </Suspense>
   );
 }
+
