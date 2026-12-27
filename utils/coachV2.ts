@@ -277,6 +277,7 @@ export function trajectory(
       sport === 'bike' ? (slow ? 10 : rebuilding ? 20 : 15) : sport === 'run' ? (slow ? 5 : 8) : 5;
     const steps = Math.max(1, build.filter(loading).length - 1);
     let step = 0;
+    let weekly = path.weekly;
     for (const w of build) {
       const normal = loading(w);
       const index = Math.min(steps, normal ? step : Math.max(0, step - 1));
@@ -285,10 +286,13 @@ export function trajectory(
       const opening = Math.min(path.start, objective);
       const distance = Math.min(maxGain * index, ((objective - opening) * index) / steps);
       const limit = Math.max(10, Math.round((opening + distance) * deload));
-      const cap = Math.max(10, Math.round((path.weekly + index * maxGain * 1.5) * deload));
+      const cap = Math.max(10, Math.round(weekly * deload));
 
       (targets[w.startDate] ??= {})[sport] = { limit, cap, easy: novice || (returning && index < 2) };
-      if (normal) step++;
+      if (normal) {
+        step++;
+        weekly += Math.min(maxGain * 1.5, Math.max(5, Math.round(weekly * 0.15)));
+      }
     }
   }
   return targets;
@@ -355,6 +359,22 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
       if (before !== cap - available)
         changes.push({ week: w.startDate, sport, before, after: cap - available });
     }
+  }
+  for (const w of weeks) {
+    if (!targets[w.startDate]) continue;
+    const aerobic = Object.values(w.days)
+      .flat()
+      .reduce(
+        (n, s) => n + (typeof s === 'object' && s.sport !== 'strength' ? s.durationMinutes || 0 : 0),
+        0,
+      );
+    if (aerobic >= 120) continue;
+    for (const d of Object.keys(w.days))
+      w.days[d] = w.days[d].filter((s) => {
+        if (typeof s === 'string' || s.priority !== 'optional' || s.sport !== 'strength') return true;
+        changes.push({ week: w.startDate, sport: 'strength', before: s.durationMinutes || 0, after: 0 });
+        return false;
+      });
   }
   return changes;
 }
