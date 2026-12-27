@@ -347,12 +347,17 @@ export async function design(
 
 // Design each loading step against the race destination. Recovery does not
 // advance the step. Bounds are product heuristics, never a clearance to train.
+// Match the existing short transition and technique swim minimums.
+export const transitionMinutes = 8;
+export const supportMinutes = transitionMinutes + 30;
+
 export function trajectory(
   weeks: WeekMeta[],
   p: UserParams,
   route: Paths,
   record: RecordV2,
   coach: PlanCoach,
+  earlyPeak?: "bike" | "run",
 ) {
   const targets: Record<string, Partial<Record<Sport, { limit: number; cap: number; easy: boolean }>>> = {};
   const build = weeks.filter((w) => Date.parse(w.startDate) + 7 * 86400000 <= Date.parse(p.raceDate));
@@ -363,14 +368,20 @@ export function trajectory(
     const returning = p.assessment?.levels[sport] === 'returning';
     const novice =
       p.assessment?.levels[sport] === 'new' || path.basis === 'introductory' || path.basis === 'unknown';
-    const experience = record[sport].year.repeatable ?? record[sport].lifetime.repeatable ?? 0;
-    const rebuilding = returning && experience >= path.peak && !novice;
+    // Historical durability can support the existing return progression only
+    // with recent activity and a nonzero current baseline. Never seed week one from a PR.
+    const h = record[sport];
+    const pastCapacity = (h.year.repeatable ?? 0) >= path.peak ||
+      ((h.lifetime.repeatable ?? 0) >= path.peak && (h.year.longest ?? 0) >= path.peak);
+    const rebuilding = returning && !novice && pastCapacity && h.month.sessions > 0 &&
+      (p.assessment?.baseline[sport] ?? 0) > 0;
     const slow = novice || coach.pace === 'gentle';
     const maxGain =
       sport === 'bike' ? (slow ? 10 : rebuilding ? 20 : 15) : sport === 'run' ? (slow ? 5 : 8) : 5;
-    const steps = Math.max(1, build.filter(loading).length - 1);
+    const steps = Math.max(1, build.filter(loading).length - 1 - (earlyPeak === sport ? 1 : 0));
     let step = 0;
     let weekly = path.weekly;
+    let lastLoadingBudget = weekly;
     for (const w of build) {
       const normal = loading(w);
       const index = Math.min(steps, normal ? step : Math.max(0, step - 1));
@@ -379,10 +390,11 @@ export function trajectory(
       const opening = Math.min(path.start, objective);
       const distance = Math.min(maxGain * index, ((objective - opening) * index) / steps);
       const limit = Math.max(10, Math.round((opening + distance) * deload));
-      const cap = Math.max(10, Math.round(weekly * deload));
+      const cap = Math.max(10, Math.round((normal ? weekly : lastLoadingBudget) * deload));
 
       (targets[w.startDate] ??= {})[sport] = { limit, cap, easy: novice || (returning && index < 2) };
       if (normal) {
+        lastLoadingBudget = weekly;
         step++;
         weekly += Math.min(maxGain * 1.5, Math.max(5, Math.round(weekly * 0.15)));
       }
@@ -390,6 +402,38 @@ export function trajectory(
   }
   return targets;
 }
+// Compare concurrent peaks against splitting the two long sessions across the
+// final loading weeks. Never borrow time from a recovery week or raise a sport cap.
+export function planBuild(...args: [WeekMeta[], UserParams, Paths, RecordV2, PlanCoach]) {
+  const [weeks, p, paths] = args;
+  const original = trajectory(...args);
+  if (p.planType !== 'triathlon' || !paths.bike || !paths.run || p.secondaryEvent) return original;
+  const loading = weeks.filter(w => original[w.startDate] && !w.deload && !/taper|recovery|race/i.test(w.phase));
+  const budget = Math.floor(Number(p.maxHours) * 60);
+  const bike = paths.bike.peak, run = paths.run.peak;
+  // Leave room for a transition and a swim. Unconstrained weeks need no redistribution.
+  if (loading.length < 4 || bike + run + supportMinutes <= budget) return original;
+  for (const early of ['run','bike'] as const) {
+    const candidate = trajectory(...args,early);
+    const late = early === 'run' ? 'bike' : 'run';
+    const penultimate = candidate[loading[loading.length - 2].startDate];
+    const last = candidate[loading[loading.length - 1].startDate];
+    const reaches = (w: typeof last, sport: 'bike'|'run') => {
+      const t = w[sport]!;
+      return Math.min(t.limit,t.cap - (sport === 'run' ? transitionMinutes : 0)) >= paths[sport]!.peak;
+    };
+    if (!reaches(penultimate,early) || !reaches(last,late)) continue;
+    // Only ease back after hitting a peak. Reject options that require a
+    // premature spike or move the other peak beyond the available time.
+    if (penultimate.bike!.limit + penultimate.run!.limit + supportMinutes > budget) continue;
+    const remaining = budget - last[late]!.limit - supportMinutes;
+    if (remaining < paths[early]!.peak * 0.8) continue;
+    last[early]!.limit = Math.min(last[early]!.limit, remaining);
+    return candidate;
+  }
+  return original;
+}
+
 export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajectory>) {
   const changes: { week: string; sport: string; before: number; after: number }[] = [];
   for (const sport of sports) {
@@ -407,13 +451,14 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
             /^(long_|bike_|run_|brick_|swim_)/.test(s.type || ''),
         );
       const long = (s: Slot) => /^(long_run|long_ride)$/.test(s.type || '');
-      items.sort((a, b) => Number(long(b)) - Number(long(a)));
+      const rank = (s: Slot) => long(s) ? 0 : s.priority === 'key' ? 1 : s.priority === 'optional' ? 3 : 2;
+      items.sort((a, b) => rank(a) - rank(b));
       const before = items.reduce((n, x) => n + x.durationMinutes!, 0);
       let available = cap;
       // Keep the long session first. Reserve the minimum transition run before
       // earlier optional sessions consume the rest of the weekly run budget.
       const brick = items.find(s => s.type === 'brick_run');
-      let reserve = Math.min(8, brick?.durationMinutes ?? 0);
+      let reserve = Math.min(transitionMinutes, brick?.durationMinutes ?? 0);
       const removed = new Set<Slot>();
       for (const item of items) {
         const old = item.durationMinutes!;
@@ -424,7 +469,9 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
             : Math.max(10, Math.round(limit * 0.85));
         if (item === brick || available < reserve) reserve = 0;
         const minutes = Math.min(old, max, long(item) ? available : available - reserve);
-        if (minutes < Math.min(old, item.type === 'brick_run' ? 8 : 10)) {
+        const minimum = item.type === 'brick_run' ? transitionMinutes : long(item) || item.priority === 'anchor' ? 10 :
+          sport === 'bike' ? 30 : sport === 'run' ? 25 : 20;
+        if (minutes < Math.min(old, minimum, max)) {
           removed.add(item);
           continue;
         }

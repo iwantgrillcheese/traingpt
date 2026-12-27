@@ -1,4 +1,4 @@
-import {athleteRecord,paths,trajectory,progress,design,critique} from '@/utils/coachV2';
+import {athleteRecord,paths,planBuild,supportMinutes,transitionMinutes,progress,design,critique} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest} from '@/utils/planAssessment';
@@ -462,7 +462,7 @@ export async function POST(req: Request) {
     }
     const strategy=coach??await requestCoachStrategy(userParams, primaryWeeks, history);
     if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
-    const targets=coach?trajectory(weekMeta,userParams,route,record,coach):{};
+    const targets=coach?planBuild(weekMeta,userParams,route,record,coach):{};
     if(coach)weekMeta=weekMeta.map(w=>({...w,plannedLong:{bike:targets[w.startDate]?.bike?.limit,run:targets[w.startDate]?.run?.limit}}));
     let generatedWeeksRaw: WeekJson[];
     let scaffoldFirst = false;
@@ -591,11 +591,39 @@ export async function POST(req: Request) {
         const peak = Math.max(0,...sessions.filter(s=>s.date < raceDate && s.title===title).map(s=>Number(s.duration)||0));
         return peak<target ? [{sport,title,peak,target}] : [];
       });
-      if(gaps.length) return NextResponse.json({
-        ok:false,code:'RACE_BUILD_GAP',gaps,
-        error:'Your draft falls short of the planned race build. '+gaps.map(g=>g.title+' peaks at '+g.peak+' min (plan target '+g.target+' min).').join(' ')+
-        ' Review recent weekly minutes and availability. If accurate, revisit the race timeline or goal. Your current plan is unchanged.'
-      },{status:422});
+      if (gaps.length) {
+        // Only project the load envelope. A different event still needs a new
+        // schedule, availability checks and independent review before saving.
+        let projectedWeeks: number | undefined;
+        if (coach && !secondaryEvent && !userParams.sportAvailability && !confirmedContext) {
+          for (let n = primaryWeeks + 1; n <= MAX_PLAN_WEEKS; n++) {
+            const projected = { ...userParams, raceDate: safeDateISO(addWeeks(raceDateParsed, n - primaryWeeks)) };
+            const meta = buildPlanMeta(n, startDateISO);
+            const envelope = planBuild(meta, projected, route, record, coach);
+            const loading = meta.filter(w => !w.deload && w.phase !== 'Taper' && envelope[w.startDate]);
+            const reaches = (sport:'bike'|'run', goal:number) => loading.some(w => {
+              const t = envelope[w.startDate][sport];
+              return t && Math.min(t.limit, t.cap - (sport === 'run' ? transitionMinutes : 0)) >= goal;
+            });
+            if (reaches('bike', floors.longRide) && reaches('run', floors.longRun) &&
+              loading.every(w => {
+                const {bike,run} = envelope[w.startDate];
+                return bike && run && bike.limit + run.limit + supportMinutes <= weeklyHours * 60;
+              })) {
+              projectedWeeks = n;
+              break;
+            }
+          }
+        }
+        const estimate = projectedWeeks
+          ? ' At your current starting point, the progression needs roughly '+projectedWeeks+' weeks instead of '+primaryWeeks+' to reach both targets.'
+          : ' Review your training availability and race timeline.';
+        return NextResponse.json({
+          ok:false,code:'RACE_BUILD_GAP',gaps,projectedWeeks,
+          error:gaps.map(g=>g.title+' peaks at '+g.peak+' min (plan target '+g.target+' min).').join(' ')+estimate+
+            ' Check for missing recent training. Your plan is unchanged.'
+        },{status:422});
+      }
     }
 
     // Surface concrete peak gaps before a score driven by repeated warnings.
@@ -637,14 +665,15 @@ export async function POST(req: Request) {
       stravaCalibrated: stravaHistoryRows.length > 0,
       enrichmentPending: scaffoldFirst,
       totalWeeks,
-      validationScore: validation.score,
-      validationWarnings: validation.warnings.length,
+      validationScore: checked.score,
+      validationWarnings: checked.warnings.length,
       timeBudgetAdjustedWeeks: adjustedWeeks,
       scheduleMovedSessions: movedSessions,
       scheduleDroppedSessions: droppedSessions,
       durationMs: Date.now() - startedAt,
     });
   } catch (error) {
+    if (error instanceof SchedulingConflict) return NextResponse.json({ok:false, code:'SCHEDULE_CONFLICT', error:error.message},{status:422});
     if (error instanceof AthleteContextConflict) return NextResponse.json({ ok: false, code: error.code, error: error.message }, { status: 422 });
     if (error instanceof AuthError) {
       console.error("FINALIZE_PLAN_ERROR Unauthorized", error);

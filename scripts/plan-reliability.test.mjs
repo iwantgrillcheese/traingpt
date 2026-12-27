@@ -221,7 +221,7 @@ async function finalize({ agent, activities, coachingReview,metrics={},athleteCo
   });
   const response = await route.POST(new Request('https://traingpt.co/api/finalize-plan', { method: 'POST', body: JSON.stringify({
     clientUserId: 'athlete', coachingReview,...metrics,planType, raceType: raceType ?? (planType === 'running' ? 'Half Marathon' : 'Olympic'), raceDate,
-    maxHours, experience: 'Intermediate', restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
+    maxHours, experience: metrics.experience ?? 'Intermediate', restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
   }) }));
   return { response, payload: await response.json(), calls };
 }
@@ -612,4 +612,63 @@ test('V2 shows the actual race build gap before repeated missing brick warnings'
   assert.equal(r.payload.code,'RACE_BUILD_GAP',r.payload.error);
   assert.match(r.payload.error,/Long Ride peaks at/);
   assert.equal(r.calls.length,0);
+});
+
+test('V2 return matrix checks race peaks, training time, swims and truthful projections', async () => {
+  const block = {focus:'balanced',objective:'Build durability'};
+  const agent = async request => ({output_text:JSON.stringify(request.instructions.includes('Independently')
+    ? {approved:true,summary:'Checked'} : {base:block,build:block,peak:block,assessment:'Returning',reason:'Rebuild',pace:'standard'})});
+  const activities = [10,200,300,430].map(age=>({sport_type:'Ride',moving_time:age===10?3600:10800,
+    start_date:iso(addDays(new Date(),-age))}));
+  for (const twoADaysAllowed of [true,false]) for (const maxHours of [5,8,12])
+    for (const volume of ['0','60','150']) for (const experience of ['Intermediate','Advanced']) {
+      const options = {agent,metrics:{engine:'v2',useStravaHistory:true,experience},activities,planType:'triathlon',
+        maxHours,twoADaysAllowed,raceType:'Half Ironman (70.3)',raceDate:iso(addDays(addWeeks(start,13),6)),
+        coachingReview:{safety:'clear',levels:{bike:'returning',run:'returning'},minutes:{bike:volume,run:volume,swim:'60'}}};
+      const r = await finalize(options);
+      const label = [twoADaysAllowed,maxHours,volume,experience,r.payload.error].join(' ');
+      if (volume === '0') {
+        assert.equal(r.calls.length,0,label);
+        assert.equal(r.payload.code,'RACE_BUILD_GAP',label);
+        assert.ok(r.payload.projectedWeeks > 14,label);
+        const retry = await finalize({...options,raceDate:iso(addDays(addWeeks(start,r.payload.projectedWeeks-1),6))});
+        assert.equal(retry.response.status,200,label+' '+retry.payload.error);
+        continue;
+      }
+      assert.equal(r.response.status,200,label);
+      assert.equal(r.calls.length,1,label);
+      const {p_plan,p_sessions} = r.calls[0].args;
+      const advanced = experience === 'Advanced';
+      const peak = title => Math.max(...p_sessions.filter(s=>s.title===title && s.date<options.raceDate).map(s=>s.duration));
+      assert.ok(peak('Long Ride') >= (advanced?180:150),label);
+      assert.ok(peak('Long Run') >= (advanced?90:75),label);
+      assert.ok(p_sessions.find(s=>s.title==='Long Ride').duration <= Number(volume),label);
+      for(const w of p_plan.weeks.slice(0,-1)){
+        const ws = p_sessions.filter(s=>Object.hasOwn(w.days,s.date));
+        assert.ok(ws.reduce((n,s)=>n+(s.duration||0),0)<=maxHours*60,label+' '+w.startDate);
+        if(w.phase==='Peak')assert.ok(ws.some(s=>/swim/i.test(s.sport)),label+' '+w.startDate);
+      }
+    }
+});
+
+test('historical rides never override inactivity, gentle coaching, or run limits', async () => {
+  const {athleteRecord, planBuild, paths} = await load('utils/coachV2.ts');
+  const today=Date.parse('2026-12-27');
+  const rows=[10,200,300,430].map(age=>({sport_type:'Ride',moving_time:age===10?3600:10800,
+    start_date:new Date(today-age*86400000).toISOString()}));
+  const meta=Array.from({length:10},(_,i)=>({phase:'Build',startDate:iso(addWeeks(start,i))}));
+  const options={planType:'triathlon',raceType:'Half Ironman (70.3)',experience:'Advanced',maxHours:9,
+    raceDate:iso(addWeeks(start,11)),assessment:{baseline:{bike:60,run:60},levels:{bike:'returning',run:'returning'}}};
+  function limits(activities,pace) {
+    const record=athleteRecord(activities,today);
+    return Object.values(planBuild(meta,options,paths(options,record),record,{pace}));
+  }
+  const steady=limits(rows,'standard'),gentle=limits(rows,'gentle');
+  assert.equal(steady[0].bike.limit,33);
+  assert.equal(gentle[0].bike.limit,33);
+  assert.equal(steady.at(-1).bike.limit,180);
+  assert.equal(gentle.at(-1).bike.limit,123);
+  assert.equal(limits(rows.slice(1),'standard').at(-1).bike.limit,168);
+  assert.equal(limits(rows.slice(0,3),'standard').at(-1).bike.limit,168);
+  assert.ok(steady.every((t,i)=>t.run.limit<=33+8*i && t.bike.limit<=33+20*i));
 });
