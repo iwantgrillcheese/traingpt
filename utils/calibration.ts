@@ -8,7 +8,25 @@ const protocols = {
   run: 'Warm up for 10 min. Run 30 min at a hard, even, sustainable effort on flat ground. Cool down easily for the remaining time. Record the 30 min average pace as a field estimate.',
   swim: 'In a supervised metric pool warm up easily. Swim 400 m hard and evenly, recover fully for at least 5 min, then swim 200 m hard. Record both times. Cool down easily.',
 };
-export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
+export function calibrate(
+  weeks: WeekJson[],
+  p: UserParams,
+  start: string,
+  recent: Record<Sport, number>[] = [],
+  measured: Partial<Record<Sport, string>> = {},
+) {
+  // Check each discipline separately. Missing logs convey uncertainty, not detraining.
+  const regular = (sport: Sport) => recent.slice(0, 4).filter((w) => w[sport] >= 30).length >= 3;
+  const first = Date.parse(start);
+  const experienced = /^(advanced|intermediate)$/i.test(p.experience || '');
+  const next = new Map<Sport, number>();
+  const due = (sport: Sport, known: unknown) => {
+    if (next.has(sport)) return next.get(sport)!;
+    if (known) return Math.max(first, Date.parse(measured[sport] || start) + 42 * day);
+    return first + (sport === 'swim' || regular(sport) ? 0 : 14) * day;
+  };
+  progressQuality(weeks, p);
+
   const dates = new Set<number>();
   const blocked = p.athleteContext?.context;
   const weekday = (t: number) => WEEKDAYS[new Date(t).getUTCDay()];
@@ -27,14 +45,8 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
       )
         dates.add(Date.parse(date));
     }
-  const rank = (slots: WeekJson['days'][string]) => {
-    const s = slots.find((x) => typeof x !== 'string' && x.sport !== 'strength');
-    return typeof s === 'object' ? ['bike', 'run', 'swim'].indexOf(s.sport || '') : 3;
-  };
-  const done = new Set<string>();
   for (const [i, w] of weeks.entries()) {
     if (
-      i < 2 ||
       w.deload ||
       !/^base$|^build$/i.test(w.phase) ||
       Object.values(w.days)
@@ -42,9 +54,14 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
         .some((s) => typeof s !== 'string' && s.type === 'race_day')
     )
       continue;
-    const block = Math.floor((i - 2) / 8);
-    let hardTest = false;
-    for (const [date, slots] of Object.entries(w.days).sort((a, b) => rank(a[1]) - rank(b[1]))) {
+
+    let hardTests = 0;
+    let landTest = false;
+    const existingQuality = Object.values(w.days)
+      .flat()
+      .filter((x) => typeof x !== 'string' && /quality/.test(x.type || '')).length;
+    let added = 0;
+    for (const [date, slots] of Object.entries(w.days).sort(([a], [b]) => a.localeCompare(b))) {
       const t = Date.parse(date),
         s = slots.find((x) => typeof x !== 'string' && x.sport !== 'strength');
       const support = slots.find(
@@ -55,7 +72,7 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
         typeof s === 'string' ||
         slots.length !== (support ? 2 : 1) ||
         s.priority === 'anchor' ||
-        t - Date.parse(start) < 14 * day ||
+        t < first ||
         Date.parse(p.raceDate) - t < 21 * day ||
         blocked?.recurringCommitments?.some((c) => c.day === weekday(t)) ||
         blocked?.avoidHardTrainingDays?.includes(weekday(t)) ||
@@ -70,20 +87,30 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
         continue;
       const sport = s.sport as Sport;
       if (!['bike', 'run', 'swim'].includes(sport)) continue;
-      const key = block + sport,
-        minutes = Number(s.durationMinutes);
+      const minutes = Number(s.durationMinutes);
       if (!(minutes >= 25)) continue;
       const known = sport === 'bike' ? p.bikeFtp : sport === 'run' ? p.runPace : p.swimPace;
       const ready =
-        /intermediate|advanced/i.test(p.experience || '') && !busy(t - day) && !busy(t + day) && !hardTest;
+        experienced &&
+        !busy(t - day) &&
+        !busy(t + day) &&
+        hardTests < 2 &&
+        (sport === 'swim' || !landTest) &&
+        (existingQuality + added < 2 || /quality/.test(s.type || ''));
       let title = '',
         work = '',
         intensity = '',
         note = '';
-      if (!done.has(key) && (block > 0 || !known) && (i - 2) % 8 < 5) {
-        const test = ready && minutes >= 45 && (sport !== 'swim' || p.swimComfort === 'strong');
-        if (!test && /intermediate|advanced/i.test(p.experience || '') && (i - 2) % 8 < 3) continue;
-        done.add(key);
+      const dueDate = due(sport, known);
+      const followup = !!known || next.has(sport);
+      if (t >= dueDate) {
+        const eligible = experienced && (sport !== 'swim' || p.swimComfort === 'strong');
+        const test = eligible && ready && minutes >= (sport === 'swim' ? 40 : 45);
+        // Leave a second opportunity before using an easy comparison. A missed
+        // follow-up never replaces an existing quality prescription with a fake test.
+        if (!test && ((eligible && (followup || t - dueDate < 14 * day)) || /quality/.test(s.type || '')))
+          continue;
+        next.set(sport, t + 42 * day);
         title = sport[0].toUpperCase() + sport.slice(1) + (test ? ' Benchmark' : ' Calibration');
         work = test
           ? protocols[sport]
@@ -92,7 +119,10 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
           ? 'Hard only if rested, healthy and familiar with this test. Otherwise keep the session easy.'
           : 'Easy throughout. Repeat under similar conditions to compare.';
         note = test
-          ? 'Enter a completed test in Readiness → Benchmarks. Skip the test if equipment or time is insufficient.'
+          ? (followup
+              ? 'Review your zones. Skip if recently tested. '
+              : 'Establish a starting point for your training zones. ') +
+            'Log a completed test in Readiness → Benchmarks. Stay easy without time or equipment.'
           : 'Use this as a comparison, never as a threshold.';
         if (test && support && typeof support !== 'string') {
           Object.assign(support, {
@@ -103,13 +133,16 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
         }
         if (test) {
           dates.add(t);
-          hardTest = true;
+          hardTests++;
+          if (sport !== 'swim') landTest = true;
+          if (!/quality/.test(s.type || '')) added++;
         }
       } else if (
         sport === 'bike' &&
         ready &&
         p.bikeFtp &&
         minutes >= 40 &&
+        t - first >= 14 * day &&
         i % 2 === 0 &&
         /^base$/i.test(w.phase)
       ) {
@@ -119,7 +152,8 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
           'Warm up for 12 min, then 2 × 8 min near threshold with 4 min easy between. Cool down easily for the remaining time.';
         note = 'Keep both efforts even. Back off if form fades.';
         dates.add(t);
-        hardTest = true;
+        landTest = true;
+        added++;
         s.type = 'bike_quality';
       } else continue;
       Object.assign(s, {
@@ -137,4 +171,76 @@ export function calibrate(weeks: WeekJson[], p: UserParams, start: string) {
     }
   }
   return weeks;
+}
+
+// Work with actual slots after schedule repair and budgeting. Alternate priority
+// on adjacent hard days instead of stacking a threshold run and ride.
+function progressQuality(weeks: WeekJson[], p: UserParams) {
+  if (p.planType === 'running') return;
+  let bikeCount = 0,
+    conflicts = 0;
+  for (const w of weeks) {
+    if (w.deload || !/^(build|peak)$/i.test(w.phase)) continue;
+    const slots = Object.entries(w.days).flatMap(([date, items]) =>
+      items.flatMap((s) =>
+        typeof s !== 'string' && s.priority !== 'anchor' && /^(bike|run)_quality$/.test(s.type || '')
+          ? [{ s, date }]
+          : [],
+      ),
+    );
+    const run = slots.find((x) => x.s.type === 'run_quality');
+    const bike = slots.find((x) => x.s.type === 'bike_quality');
+    if (!bike) continue;
+    const adjacent = run && Math.abs(Date.parse(run.date) - Date.parse(bike.date)) <= day;
+    const easy = adjacent ? (conflicts++ % 2 === 0 ? run : bike) : undefined;
+    if (easy) {
+      const s = easy.s,
+        ride = s.sport === 'bike';
+      Object.assign(s, {
+        title: ride ? 'Bike Endurance' : 'Run Easy',
+        type: ride ? 'bike_endurance' : 'run_easy',
+        purpose: 'Aerobic support',
+        intensity: 'Conversational',
+        coachNote: 'Protect the adjacent key session.',
+        details:
+          'Purpose: Aerobic support.\nWorkout: ' +
+          s.durationMinutes +
+          'min comfortable ' +
+          (ride ? 'spinning' : 'running') +
+          '.\nIntensity: Conversational throughout.\nCoach note: Save energy for the key session.',
+      });
+      if (easy === bike) continue;
+    }
+    const s = bike.s;
+    if (s.title !== 'Bike Threshold') continue;
+    const minutes = Number(s.durationMinutes);
+    const rep = Math.min(
+      [6, 8, 10][Math.min(2, bikeCount++)],
+      Math.floor((minutes - 18) / 2),
+      /^peak$/i.test(w.phase) ? 8 : 10,
+    );
+    if (!(rep >= 3)) {
+      Object.assign(s, {
+        title: 'Bike Endurance',
+        type: 'bike_endurance',
+        purpose: 'Easy spin',
+        intensity: 'Easy',
+        coachNote: 'Stay comfortable.',
+        details: minutes + 'min easy spinning.',
+      });
+      continue;
+    }
+    const work =
+      'Warm up for 10 min. Ride 2 × ' +
+      rep +
+      ' min at controlled threshold with 3 min easy between. Cool down for ' +
+      (minutes - 13 - 2 * rep) +
+      ' min.';
+    s.details = [
+      'Purpose: Build sustainable bike power.',
+      'Workout: ' + minutes + 'min. ' + work,
+      'Intensity: ' + (s.intensity || 'Controlled hard effort during work intervals.'),
+      'Coach note: Keep both efforts even. Finish easy if form deteriorates.',
+    ].join('\n');
+  }
 }
