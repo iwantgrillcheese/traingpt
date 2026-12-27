@@ -55,7 +55,8 @@ const validText = (s: unknown, max = 160) => typeof s === 'string' && s.trim().l
 
 export function readDraft(name: string, args: string, today: string, slots?: Slot[]): Draft | null {
   try {
-    const v = JSON.parse(args);
+    const raw = JSON.parse(args);
+    const v = !slots && name === 'draft_plan' ? {event:raw.raceType, target:'Finish', experience:'Beginner', hours:5, doubles:false, restDay:'Monday', notes:'Review proposed schedule', ...raw} : raw;
     if (
       !slots &&
       name === 'draft_plan' &&
