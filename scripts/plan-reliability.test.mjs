@@ -472,3 +472,13 @@ test('manual running tempo has steady pace in athlete units even without Strava'
  const {calls}=await finalize({coachingReview:{safety:'clear'},metrics:{runPace:'7:00 / mi',paceUnit:'mi'},raceDate:iso(addDays(addWeeks(start,19),6))});
  assert.ok(calls[0].args.p_sessions.some(s=>s.details?.includes('7:35–8:05/mi during steady work only')));
 });
+
+test('weekly volume cannot justify a first long session longer than observed history',async()=>{
+ const activities=[1,3,5,8,10,12,15,17,19,22,24,26].map(days=>({
+  start_date:new Date(Date.now()-days*86400000).toISOString(),sport_type:'Run',moving_time:1800,distance:5000
+ }));
+ const result=await finalize({activities,coachingReview:{safety:'clear',minutes:{run:'210'}},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))});
+ const first=result.calls[0].args.p_sessions.find(s=>s.title==='Long Run');
+ assert.ok(first && first.duration<=30,JSON.stringify(first));
+ assert.doesNotMatch(first.details,/60min/);
+});
