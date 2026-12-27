@@ -233,7 +233,7 @@ export function VoiceCoach({ context, onReview }: Props) {
                   Starting a call streams microphone audio and current saved benchmarks
                   {intake
                     ? history
-                      ? ' and summaries of up to a year of Strava activity including pace, heart rate and power'
+                      ? ' and summaries of your full synced Strava history including pace, heart rate and power'
                       : ''
                     : context.tourWeek
                       ? ', plan priorities, training benchmarks, estimated running zones, your schedule and recent training summaries'
