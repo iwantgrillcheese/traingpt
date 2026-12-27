@@ -139,3 +139,30 @@ test('reset week removes test instructions even if the original type was easy',(
  assert.equal(session.durationMinutes,40);
  }
 });
+
+test('test dates follow each sport, skip protected weeks and respect recorded dates',()=>{
+ const make=()=>Array.from({length:10},(_,i)=>{
+  const date=new Date(Date.parse(today)+7*i*86400000).toISOString().slice(0,10);
+  return {phase:'Base',deload:i===3,days:{[date]:[{title:'Swim Technique',...workout('swim','swim_technique',40)}]}};
+ });
+ const p={experience:'Advanced',swimComfort:'strong',raceDate:'2027-04-01'};
+ const indices=(fields={},measured={})=>calibrate(make(),{...p,...fields},today,[],measured)
+ .flatMap((w,i)=>Object.values(w.days)[0][0].title==='Swim Benchmark'?[i]:[]);
+ assert.deepEqual(indices(),[0,6]);
+ assert.deepEqual(indices({swimComfort:'developing'}),[]);
+ assert.deepEqual(indices({swimPace:'1:40 / 100m'},{swim:'2026-11-10'}),[4]);
+ assert.deepEqual(indices({experience:'Beginner'}),[]);
+});
+test('adjacent quality days alternate, reps fit the available minutes and recovery remains easy',()=>{
+ const weeks=Array.from({length:5},(_,i)=>{
+  const date=d=>new Date(Date.parse(today)+(i*7+d)*86400000).toISOString().slice(0,10);
+  return {phase:'Build',days:{[date(0)]:[{title:'Run Threshold',...workout('run','run_quality',45)}],[date(1)]:[{title:'Bike Threshold',...workout('bike','bike_quality',40)}]}};
+ });
+ calibrate(weeks,{raceDate:'2027-04-01',planType:'triathlon',experience:'Advanced',bikeFtp:250,runPace:'5:00/km'},today);
+ const hard=weeks.map(w=>Object.values(w.days).flat().filter(s=>s.title.includes('Threshold')));
+ assert.deepEqual(hard.map(x=>x.length),[1,1,1,1,1]);
+ assert.deepEqual(hard.map(x=>x[0].sport),['bike','run','bike','run','bike']);
+ assert.match(hard[0][0].details,/2 × 6 min/);
+ assert.match(hard[4][0].details,/2 × 10 min/);
+ assert.match(hard[4][0].details,/7 min/);
+});
