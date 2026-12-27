@@ -575,7 +575,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
             const d = draft.value;
             setRaceType(d.raceType);
             const level=(name?:string)=>levels.find(l=>l===name);
-            updateReview({...blankReview(),levels:{swim:level(d.swimLevel),bike:level(d.bikeLevel),run:level(d.runLevel)},safety:d.restrictions?.trim()?'hold':'pending'});
+            updateReview({...blankReview(),minutes:{bike:d.bikeMinutes,swim:d.swimMinutes,run:d.runMinutes},levels:{swim:level(d.swimLevel),bike:level(d.bikeLevel),run:level(d.runLevel)},safety:d.restrictions?.trim()?'hold':'pending'});
             editNumbers(old=>({...old,ftp:d.ftp?.trim()||old.ftp,css:d.css?.trim()||old.css,
               ...(d.runThreshold && (d.runUnit==='km'||d.runUnit==='mi')?{pace:d.runThreshold,unit:d.runUnit}:{})}));
             setRaceDate(d.raceDate);
