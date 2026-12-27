@@ -150,7 +150,7 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
     const res = await apiFetch('/api/voice-coach', {
       method: 'POST',
       signal: controller.signal,
-      body: JSON.stringify({ ...context, captions: true, mode: context.schedule ? 'week' : 'intake', sdp: offer.sdp }),
+      body: JSON.stringify({ ...context, captions: true, fullHistory: context.history===true, mode: context.schedule ? 'week' : 'intake', sdp: offer.sdp }),
     });
     if (!res.ok)
       return fail((await res.json().catch(() => null))?.error || 'Voice is unavailable on this server.');

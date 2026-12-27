@@ -1,3 +1,5 @@
+const v2=process.argv.includes('--v2');
+const {paths,trajectory,progress,athleteRecord}=await load('utils/coachV2.ts');
 const {assessPlan,applyBaseline}=await load('utils/planAssessment.ts');
 // Offline characterization of the existing product. No requests, credentials or athlete data.
 import { load } from './helpers/load-ts.mjs';
@@ -57,6 +59,13 @@ function scaffold(p, n, recent, dates,assessment) {
     phase: i < n / 2 - 2 ? 'Base' : i < n - 4 ? 'Build' : i < n - 2 ? 'Peak' : 'Taper',
     deload: i < n - 4 && i % 4 === 3,
   }));
+  let targets;
+  if(v2){
+    const record=athleteRecord([],Date.parse(start));
+    const params={...p,assessment};
+    targets=trajectory(weekMeta,params,paths(params,record),record,{pace:'standard'});
+    for(const w of weekMeta) w.plannedLong={bike:targets[w.startDate]?.bike?.limit,run:targets[w.startDate]?.run?.limit};
+  }
   let weeks;
   if (p.planType === 'running') weeks = buildRunningPlanScaffold({ userParams: p, weekMeta });
   else {
@@ -67,7 +76,7 @@ function scaffold(p, n, recent, dates,assessment) {
     const scheduled = enforceTriathlonScheduleConstraints({ ...p, weeks: raw });
     weeks = enforceTriathlonTimeBudget({ ...p, weeks: scheduled.weeks }).weeks;
   }
-  applyBaseline(weeks,assessment);
+  if(v2)progress(weeks,targets);else applyBaseline(weeks,assessment);
   calibrate(weeks, p, start, recent, dates,assessment.eligible);
   return weeks;
 }

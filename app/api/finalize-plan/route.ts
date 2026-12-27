@@ -1,3 +1,4 @@
+import {athleteRecord,paths,trajectory,progress,design,critique} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest} from '@/utils/planAssessment';
@@ -334,8 +335,22 @@ export async function POST(req: Request) {
       phase: index < primaryWeeks + 2 ? 'Recovery' : 'Build', deload: index < primaryWeeks + 2 || (index + 1) % 4 === 0,
     });
 
+    const v2=body.engine==='v2';
+    const all:StravaHistoryRow[]=[];
+    if(v2 && body.useStravaHistory===true){
+      for(let offset=0; ;offset+=500){
+        const {data,error}=await supabase.from('strava_activities')
+          .select('sport_type,moving_time,distance,start_date,average_heartrate,average_watts')
+          .eq('user_id',userId).order('start_date',{ascending:false}).order('id',{ascending:false})
+          .range(offset,offset+499).abortSignal(AbortSignal.timeout(7000));
+        if(error||!data)return NextResponse.json({ok:false,error:'Could not load training history. Retry or disable Strava sharing and enter recent minutes.'},{status:503});
+        all.push(...data);
+        if(data.length<500)break;
+        if(offset>=99500)return NextResponse.json({ok:false,error:'History exceeds the supported import size.'},{status:422});
+      }
+    }
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = body.useStravaHistory === false ? { data: [], error: null } : await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = v2 ? {data:all.filter(r=>r.start_date&&r.start_date>=stravaSinceISO),error:null} : body.useStravaHistory === false ? { data: [], error: null } : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -427,8 +442,28 @@ export async function POST(req: Request) {
       ok:false, code:'BASELINE_REQUIRED', sports:unresolved,
       error:'I need your recent weekly minutes for '+unresolved.join(' and ')+'. Enter a typical week under training by sport, including any unrecorded sessions. Enter 0 if you did none. Your plan is unchanged.'
     },{status:422});
-    const strategy = await requestCoachStrategy(userParams, primaryWeeks, history);
+    const record=athleteRecord(all,Date.now());
+    let route:ReturnType<typeof paths>={}, coach:Awaited<ReturnType<typeof design>>|null=null;
+    let memories:unknown[]=[];
+    if(v2){
+      if (!body.coachingReview) return NextResponse.json({ok:false,error:'Review your starting point first.'},{status:422});
+      try {route=paths(userParams,record,body.coachingReview.longest);}
+      catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Check your durations.'},{status:422});}
+      if(body.coachingReview.recall===true){
+        const {data}=await supabase.from('plans').select('plan,created_at').eq('user_id',userId).order('created_at',{ascending:false}).limit(1);
+        const prior=data?.[0];
+        if(prior?.plan){
+          const previous=prior.plan.metadata?.coachingMemory;
+          memories=[{date:prior.created_at,race:prior.plan.params?.raceType,notes:prior.plan.params?.athleteNotes?.slice(0,800),goal:prior.plan.params?.finishGoal},...(Array.isArray(previous)?previous:[])].slice(0,4);
+        }
+      }
+      try{coach=await design(userParams,record,route,primaryWeeks,memories,all);}
+      catch{return NextResponse.json({ok:false,error:'Pip could not prepare a strategy. Your schedule is unchanged. Please retry.'},{status:503});}
+    }
+    const strategy=coach??await requestCoachStrategy(userParams, primaryWeeks, history);
     if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
+    const targets=coach?trajectory(weekMeta,userParams,route,record,coach):{};
+    if(coach)weekMeta=weekMeta.map(w=>({...w,plannedLong:{bike:targets[w.startDate]?.bike?.limit,run:targets[w.startDate]?.run?.limit}}));
     let generatedWeeksRaw: WeekJson[];
     let scaffoldFirst = false;
 
@@ -464,6 +499,7 @@ export async function POST(req: Request) {
       droppedSessions = guarded.droppedSessions;
     }
 
+    if(v2)scaffoldFirst=false;
     const generatedPlan: GeneratedPlan = {
       planType: normalizedPlanType,
       params: userParams,
@@ -473,7 +509,8 @@ export async function POST(req: Request) {
         coachStrategy: strategy,
         generatedAt: new Date().toISOString(),
         totalWeeks,
-        source: normalizedPlanType === "running" ? "finalize-plan-running-scaffold" : "finalize-plan-scaffold",
+        ...(v2?{athleteRecord:record,paths:route,coachingMemory:memories}:{}),
+        source: v2?"coach-v2":normalizedPlanType === "running" ? "finalize-plan-running-scaffold" : "finalize-plan-scaffold",
         stravaCalibrated: stravaHistoryRows.length > 0,
         timeBudgetAdjustedWeeks: adjustedWeeks,
         scheduleMovedSessions: movedSessions,
@@ -514,7 +551,7 @@ export async function POST(req: Request) {
       }
     }
 
-    const adjustments=applyBaseline(planForStorage.weeks,assessment,recentLongest(stravaHistoryRows,Date.now()));
+    const adjustments=coach?progress(planForStorage.weeks,targets):applyBaseline(planForStorage.weeks,assessment,recentLongest(stravaHistoryRows,Date.now()));
     planForStorage.metadata={...planForStorage.metadata,adjustments};
     calibrate(planForStorage.weeks, userParams, todayISO, history, {
       bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
@@ -550,6 +587,13 @@ export async function POST(req: Request) {
     }
 
     assertAthleteContextHonored(planForStorage.weeks, userParams);
+    if(v2){
+      try {
+        const review=await critique(userParams,planForStorage.weeks,record,route);
+        if(!review.approved)return NextResponse.json({ok:false,code:'COACH_REVIEW',error:review.summary+' Your plan is unchanged.'},{status:422});
+        planForStorage.metadata={...planForStorage.metadata,review};
+      }catch{return NextResponse.json({ok:false,error:'The independent plan check could not finish. Your schedule is unchanged. Please retry.'},{status:503});}
+    }
     const { data: persisted, error: persistError } = await supabase.rpc("replace_plan_and_sessions", {
       p_user_id: userId,
       p_race_date: String(raceDate),

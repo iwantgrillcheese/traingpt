@@ -404,7 +404,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
           experience,
           maxHours: hours,
           restDay,
-          planType: running?'running':'triathlon', coachingReview:review, ...metrics,
+          engine:'v2',planType: running?'running':'triathlon', coachingReview:review, ...metrics,
           swimComfort: !running && strongSwimmer && experience !== 'Beginner' ? 'strong' : undefined,
           finishGoal: goal.trim(),
           athleteNotes: [goal.trim() && "Goal · "+goal.trim(), ...tags, notes.trim()].filter(Boolean).join('. ') || undefined,

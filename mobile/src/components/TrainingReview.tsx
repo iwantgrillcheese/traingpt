@@ -11,7 +11,7 @@ type Props = {
   history: boolean;
 };
 export function TrainingReview({ review: r, update, running, numbers, edit, history }: Props) {
-  const [open, show] = useState(() => Object.values(r.levels).includes('returning') || Object.values(r.minutes).some(Boolean));
+  const [open, show] = useState(true);
   const toggle = (label: string, selected: boolean, press: () => void) => (
     <Pressable
       key={label}
@@ -47,7 +47,7 @@ export function TrainingReview({ review: r, update, running, numbers, edit, hist
       <Text style={ui.title}>Your starting point</Text>
       <Text style={ui.meta}>
         {history
-          ? 'Pip will use recent training where there’s enough history. Correct a sport below if needed.'
+          ? 'Pip compares recent training with your full synced Strava history. Confirm a typical week and a comfortable recent session below.'
           : 'You can enter a typical week below. Leave unknown values blank.'}
       </Text>
       {disciplines.some((s) => (!running || s === 'run') && r.levels[s]) && (
@@ -74,6 +74,21 @@ export function TrainingReview({ review: r, update, running, numbers, edit, hist
                 maxLength={4}
                 onChangeText={(v) => update({ ...r, minutes: { ...r.minutes, [s]: v } })}
               />
+              {s !== 'swim' && (
+                <>
+                  <Text style={ui.meta}>
+                    Longest comfortable {s === 'bike' ? 'ride' : 'run'} in the last four weeks · minutes
+                  </Text>
+                  <TextInput
+                    style={ui.box}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    placeholder="Optional"
+                    value={r.longest?.[s] || ''}
+                    onChangeText={(v) => update({ ...r, longest: { ...r.longest, [s]: v } })}
+                  />
+                </>
+              )}
               <View style={[ui.row, { flexWrap: 'wrap' }]}>
                 {levels.map((l) =>
                   toggle(l, r.levels[s] === l, () =>
@@ -84,6 +99,7 @@ export function TrainingReview({ review: r, update, running, numbers, edit, hist
             </View>
           ))}
       {!running && toggle('I can measure bike power', r.power, () => update({ ...r, power: !r.power }))}
+      {toggle('Use earlier plan goals and notes', !!r.recall, () => update({ ...r, recall: !r.recall }))}
       <Text style={ui.title}>Current targets</Text>
       <Text style={ui.meta}>
         Check any values from Settings or Pip. Clear outdated ones. Blank fields use recent confirmed tests

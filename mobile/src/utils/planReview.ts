@@ -15,6 +15,8 @@ export const levels = ['new', 'returning', 'regular'] as const;
 export type Review = {
   levels: Partial<Record<Sport, (typeof levels)[number]>>;
   minutes: Partial<Record<Sport, string>>;
+  longest?: Partial<Record<Sport,string>>;
+  recall?:boolean;
   power: boolean;
   safety: 'pending' | 'clear' | 'hold';
 };

@@ -199,10 +199,10 @@ test('half marathon uses half-marathon targets', () => {
 });
 
 class AuthError extends Error {}
-async function finalize({ activities, coachingReview,metrics={},athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
+async function finalize({ agent, activities, coachingReview,metrics={},athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
   const calls = [];
   const query = {};
-  for (const method of ['select', 'eq', 'gte', 'order', 'limit']) query[method] = () => query;
+  for (const method of ['select', 'eq', 'gte', 'order', 'limit', 'range']) query[method] = () => query;
   query.abortSignal = async signal => {
     assert.ok(signal instanceof AbortSignal);
     if(activities)return {data:activities,error:null};
@@ -210,6 +210,7 @@ async function finalize({ activities, coachingReview,metrics={},athleteContext, 
     return { data: null, error: { message: 'History unavailable' } };
   };
   const route = await load('app/api/finalize-plan/route.ts', {
+    ...(agent?{openai:{default:class {responses={create:agent}}}}:{}),
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/supabase/server': { AuthError, assertSameUser: () => {}, requireUser: async () => ({ id: 'athlete' }),
       createRouteSupabaseClient: async () => ({ from: () => query, rpc: async (name, args) => {
@@ -497,4 +498,64 @@ test('14-week intermediate 70.3 distinguishes unknown, limited and supported ret
  const supported=await generate({bike:'150',run:'105'});
  assert.equal(supported.response.status,200,supported.payload.error);
  assert.ok(supported.calls[0].args.p_sessions.some(s=>s.title==='Long Ride'&&s.duration>=150));
+});
+
+test('V2 builds a 14 week return from confirmed capacity and independently checks saved durations',async()=>{
+ const seen=[];
+ let approved=true;
+ const block={focus:'balanced',objective:'Build durability'};
+ const agent=async request=>{
+  seen.push(JSON.parse(request.input));
+  return {output_text:JSON.stringify(request.instructions.includes('Independently')?{approved,summary:'Check recent loads'}:{base:block,build:block,peak:block,assessment:'Returning',reason:'Recent break',pace:'standard'})};
+ };
+ const options={agent,metrics:{engine:'v2',useStravaHistory:true},activities:[10,200,300,430].map(age=>({sport_type:'Ride',moving_time:age===10?3600:10800,start_date:iso(addDays(new Date(),-age))})),planType:'triathlon',maxHours:9,raceType:'Half Ironman (70.3)',raceDate:iso(addDays(addWeeks(start,13),6)),coachingReview:{safety:'clear',levels:{run:'returning',bike:'returning'},minutes:{bike:'120',run:'90',swim:'60'},longest:{bike:'60',run:'35'}}};
+ const result=await finalize(options);
+ assert.equal(result.response.status,200,result.payload.error);
+ assert.equal(seen[0].record.bike.lifetime.sessions,4);
+ assert.equal(seen[0].record.bike.month.sessions,1);
+ assert.equal(seen[1].calendar.length,14);
+ const saved=result.calls[0].args;
+ const rides=saved.p_sessions.filter(s=>s.title==='Long Ride').map(s=>s.duration);
+ console.log('V2 ride minutes',rides.join(','));
+ assert.equal(rides[0],60);
+ assert.ok(Math.max(...rides)>=150);
+ assert.equal(saved.p_plan.metadata.source,'coach-v2');
+ approved=false;
+ const veto=await finalize(options);
+ assert.equal(veto.payload.code,'COACH_REVIEW');
+ assert.equal(veto.calls.length,0);
+});
+
+test('V2 retrieves prior training by sport and date without treating old form as current',async()=>{
+ const {athleteRecord,inspectHistory,paths,design}=await load('utils/coachV2.ts',{openai:{default:class {responses={create:async request=>{
+ if(request.tools)return {output:[{type:'function_call',name:'inspect_training',arguments:JSON.stringify({sport:'bike',from:'2024-01-01',to:'2024-01-31'})}]};
+ const data=JSON.parse(request.input);
+ assert.equal(data.observations[0].observations.length,1);
+ const block={focus:'balanced',objective:'Easy consistency'};
+ return {output_text:JSON.stringify({pace:'gentle',assessment:'Recent break',reason:'Rebuild',base:block,build:block,peak:block})};
+ }}}}});
+ const rows=[{sport_type:'Ride',moving_time:10800,start_date:'2024-01-04'},{sport_type:'Run',moving_time:2500,distance:10010,start_date:'2024-01-06'}];
+ const record=athleteRecord(rows,Date.parse('2026-12-27'));
+ assert.equal(record.bike.month.sessions,0);
+ assert.equal(record.bike.lifetime.longest,180);
+ assert.equal(record.recordedRuns[0].seconds,2500);
+ assert.ok(inspectHistory(rows,'bike','2024-01-01','2026-01-01').error);
+ const params={raceType:'Half Ironman (70.3)',experience:'Intermediate',maxHours:9,assessment:{baseline:{bike:90},levels:{bike:'returning'}}};
+ const route=paths(params,record,{bike:'55'});
+ assert.equal(route.bike.start,55);
+ assert.equal((await design(params,record,route,14,[],rows)).pace,'gentle');
+});
+
+test('V2 Strava opt-out and unavailable review never cause a fallback save',async()=>{
+ const agent=async request=>{
+  const input=JSON.parse(request.input);
+  assert.equal(input.record.run.lifetime.sessions,0);
+  if(input.calendar)throw Error('Unavailable');
+  const block={focus:'balanced',objective:'Build durability'};
+  return {output_text:JSON.stringify({base:block,build:block,peak:block,assessment:'Running',reason:'Build',pace:'standard'})};
+ };
+ const r=await finalize({agent,metrics:{engine:'v2',useStravaHistory:false},activities:[{sport_type:'Run',start_date:'2025-01-01',moving_time:3600}],raceDate:iso(addDays(addWeeks(start,15),6)),coachingReview:{safety:'clear',minutes:{run:'180'},longest:{run:'45'}}});
+ assert.equal(r.response.status,503,r.payload.error);
+ assert.match(r.payload.error,/independent/);
+ assert.equal(r.calls.length,0);
 });

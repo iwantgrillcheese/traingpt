@@ -1,3 +1,4 @@
+import {athleteRecord} from '@/utils/coachV2';
 import {planTour} from '@/mobile/src/utils/planTour';
 import {events} from '@/mobile/src/utils/planReview';
 import { openingInstructions } from '@/mobile/src/utils/voiceDraft';
@@ -63,6 +64,22 @@ export async function POST(req: Request) {
     const tests=history(user.user_metadata?.fitness_tests_v1,body.today);
     const context: Record<string, unknown> = { today: body.today, currentTests: (['bike','run','swim'] as const).map(s=>current(tests,s,body.today)).filter(Boolean), units:'bike W, run seconds/km, swim seconds/100m' };
     if (intake && body.history === true) {
+      if(body.fullHistory===true){
+        const rows=[];
+        for(let offset=0;offset<100000;offset+=500){
+          const {data,error}=await db.from('strava_activities')
+            .select('start_date,sport_type,moving_time,distance,average_heartrate,average_watts')
+            .eq('user_id',user.id).order('start_date',{ascending:false}).order('id',{ascending:false})
+            .range(offset,offset+499);
+          if(error||!data){context.historyUnavailable=true;break;}
+          rows.push(...data);
+          if(data.length<500)break;
+        }
+        if(!context.historyUnavailable){
+          context.athleteRecord=athleteRecord(rows,now);
+          context.weeklyMinutesNewestFirst=recentLoad(rows,now);
+        }
+      } else {
       const { data } = await db
         .from('strava_activities')
         .select('start_date,sport_type,moving_time,distance,average_heartrate,average_watts')
@@ -71,6 +88,7 @@ export async function POST(req: Request) {
         .order('start_date',{ascending:false}).limit(1000);
       if(data?.length) context.recordedEfforts=evidence(data,now);
       if (data?.length) context.weeklyMinutesNewestFirst = recentLoad(data, now);
+      }
     }
     if (!intake) {
       const { data } = await db
