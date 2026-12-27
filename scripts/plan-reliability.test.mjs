@@ -590,3 +590,26 @@ test('V2 refuses invalid strategies without saving and never retries a refusal',
     assert.equal(r.calls.length,0);
   }
 });
+
+test('V2 protects the transition run from optional mileage without exceeding the weekly cap', async () => {
+  const { progress } = await load('utils/coachV2.ts');
+  for (const cap of [40, 48, 70]) {
+    const run = (type, durationMinutes) => ({ type, sport: 'run', durationMinutes });
+    const days = { Tue: [run('run_easy', 20)], Sat: [run('brick_run', 10)], Sun: [run('long_run', 40)] };
+    progress([{ startDate: 'week', days }], { week: { run: { cap, limit: 40 } } });
+    assert.equal(days.Sun[0].durationMinutes, 40);
+    assert.equal(days.Sat[0]?.durationMinutes ?? 0, cap === 40 ? 0 : cap === 48 ? 8 : 10);
+    assert.ok(Object.values(days).flat().reduce((n, s) => n + s.durationMinutes, 0) <= cap);
+  }
+});
+
+test('V2 shows the actual race build gap before repeated missing brick warnings', async () => {
+  const block = {focus:'balanced',objective:'Build durability'};
+  const agent = async () => ({output_text:JSON.stringify({base:block,build:block,peak:block,assessment:'Returning',reason:'Recent break',pace:'standard'})});
+  const r = await finalize({agent,metrics:{engine:'v2',useStravaHistory:false},planType:'triathlon',
+    maxHours:12,twoADaysAllowed:false,raceType:'Half Ironman (70.3)',raceDate:iso(addDays(addWeeks(start,13),6)),
+    coachingReview:{safety:'clear',levels:{run:'returning',bike:'returning'},minutes:{run:'0',bike:'0',swim:'60'}}});
+  assert.equal(r.payload.code,'RACE_BUILD_GAP',r.payload.error);
+  assert.match(r.payload.error,/Long Ride peaks at/);
+  assert.equal(r.calls.length,0);
+});

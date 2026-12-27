@@ -410,6 +410,10 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
       items.sort((a, b) => Number(long(b)) - Number(long(a)));
       const before = items.reduce((n, x) => n + x.durationMinutes!, 0);
       let available = cap;
+      // Keep the long session first. Reserve the minimum transition run before
+      // earlier optional sessions consume the rest of the weekly run budget.
+      const brick = items.find(s => s.type === 'brick_run');
+      let reserve = Math.min(8, brick?.durationMinutes ?? 0);
       const removed = new Set<Slot>();
       for (const item of items) {
         const old = item.durationMinutes!;
@@ -418,7 +422,8 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
           : sport === 'swim'
             ? Math.max(limit, Math.min(60, cap))
             : Math.max(10, Math.round(limit * 0.85));
-        const minutes = Math.min(old, max, available);
+        if (item === brick || available < reserve) reserve = 0;
+        const minutes = Math.min(old, max, long(item) ? available : available - reserve);
         if (minutes < Math.min(old, item.type === 'brick_run' ? 8 : 10)) {
           removed.add(item);
           continue;
