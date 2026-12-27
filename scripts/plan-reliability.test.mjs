@@ -482,3 +482,19 @@ test('weekly volume cannot justify a first long session longer than observed his
  assert.ok(first && first.duration<=30,JSON.stringify(first));
  assert.doesNotMatch(first.details,/60min/);
 });
+
+test('14-week intermediate 70.3 distinguishes unknown, limited and supported return volumes',async()=>{
+ const options={planType:'triathlon',raceType:'Half Ironman (70.3)',maxHours:9,raceDate:iso(addDays(addWeeks(start,13),6)),
+ activities:[{sport_type:'Ride',moving_time:3600,start_date:iso(addDays(new Date(),-1))}]};
+ const generate=minutes=>finalize({...options,coachingReview:{safety:'clear',levels:{bike:'returning',run:'returning'},minutes}});
+ const missing=await generate({});
+ assert.equal(missing.payload.code,'BASELINE_REQUIRED');
+ assert.equal(missing.calls.length,0);
+ const limited=await generate({bike:'30',run:'20'});
+ assert.equal(limited.payload.code,'RACE_BUILD_GAP',limited.payload.error);
+ assert.ok(limited.payload.gaps.some(g=>g.sport==='bike'&&g.peak<60));
+ assert.equal(limited.calls.length,0);
+ const supported=await generate({bike:'150',run:'105'});
+ assert.equal(supported.response.status,200,supported.payload.error);
+ assert.ok(supported.calls[0].args.p_sessions.some(s=>s.title==='Long Ride'&&s.duration>=150));
+});
