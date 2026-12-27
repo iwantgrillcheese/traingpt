@@ -185,3 +185,13 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
     call.close();
   }
 });
+
+test('a reviewed long session can shrink but cannot move or grow',()=>{
+ const long=[{...slots[0],minutes:60,shortenOnly:true}];
+ const change=(minutes,date=long[0].date)=>readDraft('propose_change',JSON.stringify({slot:0,date,minutes,reason:'Ease back in'}),today,long);
+ assert.equal(change(35)?.value.minutes,35);
+ for(const n of [19,60,75])assert.equal(change(n),null);
+ assert.equal(change(60,'2026-12-24'),null);
+ long[0].editable=false;
+ assert.equal(change(30),null);
+});
