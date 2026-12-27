@@ -15,6 +15,8 @@ type Props = {
 export function VoiceCoach({ context, onReview }: Props) {
   const [open, show] = useState(false);
   const [status, setStatus] = useState('');
+  const [spoken, setSpoken] = useState('');
+  const transcript = useRef<ScrollView>(null);
   const [caption, setCaption] = useState('');
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -28,6 +30,7 @@ export function VoiceCoach({ context, onReview }: Props) {
   function stop() {
     session.current?.close();
     session.current = null;
+    setSpoken('');
     setStatus('');
     mute(false);
   }
@@ -62,6 +65,7 @@ export function VoiceCoach({ context, onReview }: Props) {
       {
         status: setStatus,
         caption: setCaption,
+        userCaption: setSpoken,
         proposal: (value) => {
           stop();
           setDraft(value);
@@ -145,7 +149,7 @@ export function VoiceCoach({ context, onReview }: Props) {
             }}
           >
             <Pip
-              size={draft || caption ? 112 : 182}
+              size={draft || status ? 112 : 182}
               animate={open}
               pose={
                 error
@@ -208,6 +212,7 @@ export function VoiceCoach({ context, onReview }: Props) {
                 <View
                   style={{ backgroundColor: C.soft, padding: 18, borderRadius: 22, borderTopLeftRadius: 5 }}
                 >
+                  <Text style={[ui.meta, { marginBottom: 4 }]}>Pip</Text>
                   <Text style={[ui.title, { lineHeight: 27 }]}>{caption}</Text>
                 </View>
               ) : null
@@ -244,6 +249,20 @@ export function VoiceCoach({ context, onReview }: Props) {
               </Text>
             )}
           </ScrollView>
+          {!!status && (
+            <View style={[ui.box, { marginVertical: 8, gap: 5, borderTopRightRadius: 5 }]}>
+              <Text style={[ui.meta, { color: C.orange }]}>You{muted ? ' · Muted' : ''}</Text>
+              <ScrollView
+                ref={transcript}
+                style={{ maxHeight: 96 }}
+                onContentSizeChange={() => transcript.current?.scrollToEnd({ animated: false })}
+              >
+                <Text style={spoken ? [ui.label, { lineHeight: 22 }] : ui.meta}>
+                  {spoken || (muted ? 'Microphone muted' : 'Your words will appear here…')}
+                </Text>
+              </ScrollView>
+            </View>
+          )}
           {!!status && (
             <Pressable
               onPress={() => {
