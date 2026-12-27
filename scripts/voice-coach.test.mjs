@@ -154,9 +154,10 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
   });
   await m.link((name) => (name === './api' ? api : validator));
   await m.evaluate();
+  const captions = [];
   const call = m.namespace.connectCoach(
     { today },
-    { status() {}, caption() {}, proposal: (d) => proposals.push(d), failed: assert.fail },
+    { status() {}, caption() {}, userCaption: text=>captions.push(text), proposal: (d) => proposals.push(d), failed: assert.fail },
   );
   try {
     await new Promise((resolve) => setImmediate(resolve));
@@ -165,6 +166,16 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
     assert.equal(sent[0].response.instructions, openingInstructions(false));
     assert.match(openingInstructions(true), /training going this week/);
     assert.doesNotMatch(openingInstructions(true), /What race/);
+    const emit = (type,item_id,fields={})=>events.message({data:JSON.stringify({type,item_id,...fields})});
+    const input = 'conversation.item.input_audio_transcription.';
+    emit('input_audio_buffer.speech_started','a');
+    emit(input+'delta','a',{delta:'Race '});
+    emit(input+'delta','a',{delta:'April'});
+    emit(input+'completed','a',{transcript:'Race in April.'});
+    emit('input_audio_buffer.speech_started','b');
+    emit(input+'completed','a',{transcript:'Late'});
+    emit(input+'failed','b');
+    assert.deepEqual(captions,['','Race ','Race April','Race in April.','','Caption unavailable for this turn.']);
     call.mute(true);
     assert.equal(track.enabled, false);
     call.mute(false);
