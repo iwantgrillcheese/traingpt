@@ -33,6 +33,7 @@ export type Slot = {
   title: string;
   minutes: number;
   editable: boolean;
+  shortenOnly?: boolean;
   slot: number;
   sport: string;
 };
@@ -76,6 +77,7 @@ export function readDraft(name: string, args: string, today: string, slots?: Slo
     const old = slots[v.slot];
     if (
       !old?.editable ||
+      (old.shortenOnly && old.date !== v.date) ||
       old.date < today ||
       !dateValid(v.date) ||
       v.date < today ||
