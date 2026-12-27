@@ -197,6 +197,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const [maxHours, setMaxHours] = useState('8');
   const [restDay, setRestDay] = useState('Monday');
   const [twoADaysAllowed, setDoubles] = useState(false);
+  const [strongSwimmer,setStrongSwimmer]=useState(false);
   const [goal,setGoal]=useState('');
   const [notes, setNotes] = useState(() =>
     Object.entries(user?.user_metadata?.training_defaults || {})
@@ -387,6 +388,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
           maxHours: hours,
           restDay,
           planType: 'triathlon',
+          swimComfort: strongSwimmer && experience !== 'Beginner' ? 'strong' : undefined,
           finishGoal: goal.trim(),
           athleteNotes: [goal.trim() && "Goal · "+goal.trim(), ...tags, notes.trim()].filter(Boolean).join('. ') || undefined,
           twoADaysAllowed,
@@ -773,6 +775,11 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
               <Text style={[ui.label, { flex: 1 }]}>Allow two workouts a day</Text>
               <Text style={ui.meta}>{twoADaysAllowed ? 'On' : 'Off'}</Text>
             </Pressable>
+            {experience !== 'Beginner' && <Pressable accessibilityRole="switch" accessibilityState={{checked:strongSwimmer}}
+              onPress={()=>setStrongSwimmer(v=>!v)} style={[ui.row,ui.line]}>
+              <Text style={[ui.label,{flex:1}]}>I’m a strong swimmer with access to a metric pool for testing</Text>
+              <Text style={ui.meta}>{strongSwimmer?'Yes':'Skip'}</Text>
+            </Pressable>}
             <Text style={ui.label}>Finish goal · optional</Text>
             <TextInput value={goal} onChangeText={setGoal} maxLength={60} placeholder="5:00:00 or finish comfortably" style={{color:'#101114',padding:12,backgroundColor:'#edf3f7',borderRadius:12}} />
             <TextInput
