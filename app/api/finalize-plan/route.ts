@@ -561,7 +561,19 @@ export async function POST(req: Request) {
     applySessionTargets(planForStorage.weeks,userParams,stravaHistoryRows,Date.now());
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
     const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
-    if (!checked.ok) return NextResponse.json({ok:false,code:"PLAN_QUALITY_GATE_FAILED",error:"Benchmark scheduling failed validation. Your existing plan was not changed.",issues:checked.errors.slice(0,5)},{status:422});
+    function qualityFailure() {
+      const issues = [...checked.errors, ...checked.warnings];
+      const missing = issues.filter(issue => issue.includes('missing Brick Run on long ride day')).length;
+      console.warn('[finalize-plan] schedule rejected', {
+        score: checked.score, errors: checked.errors.length, warnings: checked.warnings.length, missing,
+      });
+      const detail = checked.errors[0] || (missing
+        ? 'The schedule is missing a run after the long ride in ' + missing + ' weeks. Review recent run volume and training availability.'
+        : checked.warnings[0] || 'The schedule needs review.');
+      return NextResponse.json({ok:false,code:'PLAN_QUALITY_GATE_FAILED',
+        error:detail+' Your existing plan was not changed.',issues:issues.slice(0,5)},{status:422});
+    }
+    if (checked.errors.length) return qualityFailure();
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });
@@ -586,6 +598,8 @@ export async function POST(req: Request) {
       },{status:422});
     }
 
+    // Surface concrete peak gaps before a score driven by repeated warnings.
+    if (!checked.ok) return qualityFailure();
     assertAthleteContextHonored(planForStorage.weeks, userParams);
     if(v2){
       try {
