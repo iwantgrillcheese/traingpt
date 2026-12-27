@@ -37,7 +37,7 @@ export function recentLoad(rows: Array<{ start_date?: string | null; moving_time
     if (!weeks[i] || !Number.isFinite(minutes) || minutes <= 0) continue;
     const sport = row.sport_type ?? '';
     if (/swim/i.test(sport)) weeks[i].swim += minutes;
-    else if (/ride|cycling/i.test(sport)) weeks[i].bike += minutes;
+    else if (/bike|ride|cycling/i.test(sport)) weeks[i].bike += minutes;
     else if (/run/i.test(sport)) weeks[i].run += minutes;
   }
   return weeks;
