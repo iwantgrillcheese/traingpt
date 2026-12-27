@@ -83,7 +83,7 @@ export function buildRunningPlanScaffold({ userParams, weekMeta }: {
         raceWeek ? 20 : taper ? 45 : Infinity));
       // Limited availability reduces volume; never cram missed runs into a mega-session.
       volume = Math.min(volume, longCap * selected.length);
-      const longMinutes = Math.min(longCap, volume, Math.max(Math.ceil(volume / selected.length), Math.round(volume * 0.3)));
+      const longMinutes = Math.min(longCap, volume, meta.plannedLong?.run ?? Math.max(Math.ceil(volume / selected.length), Math.round(volume * 0.3)));
       const support = selected.filter(date => date !== longDate).sort((a, b) => a.offset - b.offset);
       let remaining = volume - longMinutes;
       let qualityUsed = false;
