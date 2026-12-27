@@ -1,3 +1,4 @@
+import {retainTarget} from '@/utils/sessionTargets';
 import { coachModel } from '@/utils/coachStrategy';
 // /app/api/enrich-week/route.ts
 //
@@ -254,7 +255,7 @@ export async function POST(req: Request) {
             String(e.title ?? '').trim().toLowerCase() === String(session.title ?? '').trim().toLowerCase()
         );
         if (match && validDetails(match.details)) {
-          session.details = match.details.trim();
+          session.details = retainTarget(match.details.trim(), session.intensity);
           updates.push({ date, minutes: session.durationMinutes, sport: String(session.sport ?? ''), title: String(session.title ?? ''), details: session.details });
           enrichedCount += 1;
         }
