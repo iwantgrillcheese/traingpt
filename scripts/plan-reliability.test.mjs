@@ -559,3 +559,34 @@ test('V2 Strava opt-out and unavailable review never cause a fallback save',asyn
  assert.match(r.payload.error,/independent/);
  assert.equal(r.calls.length,0);
 });
+
+test('V2 recovers a failed history follow-up once and validates a structured replacement',async()=>{
+  const seen=[];
+  const agent=async request=>{
+    seen.push(request);
+    if(seen.length===1)return {output:[{type:'function_call',name:'inspect_training',arguments:JSON.stringify({sport:'bike',from:'2026-12-01',to:'2026-12-27'})}]};
+    if(seen.length===2)return {status:'incomplete',output_text:'{'};
+    const phase={focus:'bike',objective:'Build durability',emphasis:'normal'};
+    return {output_text:JSON.stringify({base:phase,build:phase,peak:phase,pace:'gentle',reason:'Recent break',assessment:'Returning',progression:'foundation',goalReview:'Reassess',checkpoint:'Compare steady rides'})};
+  };
+  const {design}=await load('utils/coachV2.ts',{openai:{default:class {responses={create:agent}}}},{STRATEGY_MODEL:'primary',STRATEGY_FALLBACK_MODEL:'backup'});
+  const result=await design({raceType:'Half Ironman (70.3)',maxHours:8},{},{},14,[],[{sport_type:'Ride',start_date:'2026-12-08',moving_time:1500}]);
+  assert.equal(result.pace,'gentle');
+  assert.deepEqual(seen.map(r=>r.model),['primary','primary','backup']);
+  assert.ok(seen.every(r=>r.text.format.strict && r.store===false));
+  assert.equal(seen[2].tools,undefined);
+  assert.equal(JSON.parse(seen[2].input).athlete.hours,8);
+  assert.equal(seen[1].input,seen[2].input);
+});
+
+test('V2 refuses invalid strategies without saving and never retries a refusal',async()=>{
+  for(const [output,count] of [[{output_text:'{}'},2],[{output:[{type:'message',content:[{type:'refusal'}]}]},1]]){
+    let attempts=0;
+    const agent=async()=>{attempts++;return output};
+    const r=await finalize({agent,metrics:{engine:'v2',useStravaHistory:false},raceDate:iso(addDays(addWeeks(start,15),6)),coachingReview:{safety:'clear',minutes:{run:'180'},longest:{run:'45'}}});
+    assert.equal(r.response.status,503);
+    assert.match(r.payload.error,/prepare a strategy/);
+    assert.equal(attempts,count);
+    assert.equal(r.calls.length,0);
+  }
+});
