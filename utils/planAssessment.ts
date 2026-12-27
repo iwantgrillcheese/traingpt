@@ -102,16 +102,48 @@ export function assessPlan(p: UserParams, asOf: string, recent: Load[], results:
 export type Assessment = Extract<ReturnType<typeof assessPlan>, { assessment: unknown }>['assessment'];
 // Scale down only. Keep the original calendar and taper. Very short sessions
 // become easy comparisons rather than compressed interval prescriptions.
-export function applyBaseline(weeks: WeekJson[], a: Assessment) {
+// Weekly minutes alone cannot distinguish six short runs from one long one.
+// Use distinct recent training days. Missing coverage is not a zero.
+export function recentLongest(
+  rows: { sport_type: string | null; start_date: string | null; moving_time: number | null }[],
+  now: number,
+) {
+  const days = { run: new Map<string, number>(), bike: new Map<string, number>() };
+  for (const row of rows) {
+    const sport = /^(run|trailrun|virtualrun)$/i.test(row.sport_type || '')
+      ? 'run'
+      : /^(ride|virtualride|bike|cycling|gravelride|mountainbikeride)$/i.test(row.sport_type || '')
+        ? 'bike'
+        : null;
+    const t = Date.parse(row.start_date || '');
+    const minutes = Math.floor(Number(row.moving_time) / 60);
+    if (
+      !sport ||
+      !Number.isFinite(t) ||
+      t > now ||
+      now - t > 28 * 86400000 ||
+      !Number.isFinite(minutes) ||
+      minutes < 10
+    )
+      continue;
+    const day = new Date(t).toISOString().slice(0, 10);
+    days[sport].set(day, Math.max(minutes, days[sport].get(day) || 0));
+  }
+  const longest = (d: Map<string, number>) => (d.size >= 2 ? Math.max(...d.values()) : undefined);
+  return { run: longest(days.run), bike: longest(days.bike) };
+}
+
+export function applyBaseline(weeks: WeekJson[], a: Assessment, recent: Partial<Load> = {}) {
   const changes: { week: string; sport: string; before: number; after: number }[] = [];
   for (const sport of sports) {
     const typical = a.baseline[sport];
     const cautious = a.cautious.includes(sport);
-    if (typical == null && !cautious) continue;
+    let sessionCap = recent[sport] ?? Infinity;
+    if (typical == null && !cautious && !Number.isFinite(sessionCap)) continue;
     // A zero is a request for an introductory exposure. Unknown coverage
     // is not evidence of zero activity. No test without corroborating evidence.
     const introduction = sport === 'bike' ? 30 : 20;
-    let ceiling = typical && typical > 0 ? typical : introduction;
+    let ceiling = typical == null && !cautious ? Infinity : typical && typical > 0 ? typical : introduction;
     for (const w of weeks) {
       if (
         Object.values(w.days)
@@ -152,8 +184,10 @@ export function applyBaseline(weeks: WeekJson[], a: Assessment) {
       let after = 0;
       for (const s of keep) {
         const original = s.durationMinutes!;
-        const minutes =
-          minimum(s) + Math.floor((original - minimum(s)) * Math.min(1, available / Math.max(1, slack)));
+        const minutes = Math.min(
+          /^(long_run|long_ride)$/.test(s.type || '') ? sessionCap : Infinity,
+          minimum(s) + Math.floor((original - minimum(s)) * Math.min(1, available / Math.max(1, slack))),
+        );
         const quality = /quality/.test(s.type || '');
         const easy =
           (cautious && quality) ||
@@ -185,6 +219,13 @@ export function applyBaseline(weeks: WeekJson[], a: Assessment) {
         }
         after += minutes;
       }
+      if (
+        !w.deload &&
+        /^(base|build)$/i.test(w.phase) &&
+        Number.isFinite(sessionCap) &&
+        [...keep].some((s) => /^(long_run|long_ride)$/.test(s.type || ''))
+      )
+        sessionCap += Math.max(5, Math.round(sessionCap * 0.1));
       if (after < total) changes.push({ week: w.startDate, sport, before: total, after });
       if (!w.deload && /^(base|build)$/i.test(w.phase) && Number.isFinite(ceiling))
         ceiling = Math.max(ceiling, after) + Math.max(5, Math.round(after * 0.1));
