@@ -496,7 +496,11 @@ export async function POST(req: Request) {
       }
     }
 
-    calibrate(planForStorage.weeks,userParams,todayISO);
+    calibrate(planForStorage.weeks, userParams, todayISO, history, {
+      bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
+      run: runPace ? todayISO : run?.date,
+      swim: swimPace ? todayISO : swim?.date,
+    });
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
     const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
     if (!checked.ok) return NextResponse.json({ok:false,code:"PLAN_QUALITY_GATE_FAILED",error:"Benchmark scheduling failed validation. Your existing plan was not changed.",issues:checked.errors.slice(0,5)},{status:422});
