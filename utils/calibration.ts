@@ -14,6 +14,7 @@ export function calibrate(
   start: string,
   recent: Record<Sport, number>[] = [],
   measured: Partial<Record<Sport, string>> = {},
+  permitted?:Sport[],
 ) {
   // Check each discipline separately. Missing logs convey uncertainty, not detraining.
   const regular = (sport: Sport) => recent.slice(0, 4).filter((w) => w[sport] >= 30).length >= 3;
@@ -104,7 +105,7 @@ export function calibrate(
       const dueDate = due(sport, known);
       const followup = !!known || next.has(sport);
       if (t >= dueDate) {
-        const eligible = experienced && (sport !== 'swim' || p.swimComfort === 'strong');
+        const eligible = (permitted?.includes(sport) ?? true) && experienced && (sport !== 'swim' || p.swimComfort === 'strong');
         const test = eligible && ready && minutes >= (sport === 'swim' ? 40 : 45);
         // Leave a second opportunity before using an easy comparison. A missed
         // follow-up never replaces an existing quality prescription with a fake test.
@@ -140,6 +141,7 @@ export function calibrate(
       } else if (
         sport === 'bike' &&
         ready &&
+        (permitted?.includes('bike') ?? true) &&
         p.bikeFtp &&
         minutes >= 40 &&
         t - first >= 14 * day &&
