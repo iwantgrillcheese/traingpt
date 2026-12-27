@@ -241,7 +241,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const step = current.key;
   const [editing, edit] = useState(false),
     [tags, change] = useState<string[]>([]),
-    [reveal, ready] = useState<string | null>(null),
+    [reveal, ready] = useState<{id:string;plan:import('../utils/planTour').TourPlan} | null>(null),
     [showHighlights, show] = useState(false),
     [include, allow] = useState(true);
   const stravaReady = strava.connected && include;
@@ -434,19 +434,10 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
           userId: user.id,
         });
       }
-      setSuccess('Your calendar is ready. Opening Schedule...');
+      setSuccess('Your calendar is ready. Meet Pip for a walkthrough.');
       setTimeout(() => {
         setGenerating(false);
-        ready(payload.planId || '');
-        const strategy = payload.plan?.metadata?.coachStrategy;
-        if (strategy?.assessment) {
-          Alert.alert('Your training focus', [strategy.assessment, strategy.goalReview,
-            strategy.checkpoint && 'Checkpoint · ' + strategy.checkpoint, 'Base · ' + strategy.base.objective,
-            'Build · ' + strategy.build.objective, 'Peak · ' + strategy.peak.objective,
-            strategy.model && (strategy.fallback ? 'Backup strategy model · ' : 'Strategy model · ') + strategy.model].filter(Boolean).join('\n\n'));
-        } else if (strategy === null) {
-          Alert.alert('Your schedule is ready', 'The coaching assessment was unavailable. We used the standard progression.');
-        }
+        ready({id:payload.planId || '',plan:payload.plan});
       }, 1600);
     } catch (err) {
       console.error('[PlanScreen] plan generation failed', err);
@@ -464,7 +455,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     });
   if (showHighlights && highlights.length)
     return <Highlights count={strava.recentCount} items={highlights} finish={() => show(false)} />;
-  if (reveal !== null) return <Reveal id={reveal} finish={() => onPlanCreated?.()} />;
+  if (reveal !== null) return <Reveal id={reveal.id} plan={reveal.plan} finish={() => onPlanCreated?.()} />;
   if (generating)
     return (
       <PlanGenerationExperience
