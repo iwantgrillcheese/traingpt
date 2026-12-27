@@ -1,3 +1,4 @@
+import {calibrate} from '../utils/calibration.ts';
 import { applyStrategy, periodize, type Strategy } from '../utils/coachStrategy.ts';
 import { addDays, addWeeks, formatISO } from 'date-fns';
 import { buildTriathlonWeekScaffold } from '../utils/buildTriathlonScaffold.ts';
@@ -61,6 +62,7 @@ for (const maxHours of [8, 12]) cases.push({
       context: { sportAvailability: { swim: ['Wednesday', 'Thursday'] }, recurringCommitments: [{ day: 'Tuesday', activity: 'Soccer in the evening' }], preferredLongRunDay: 'Sunday' } } },
 });
 
+cases.push({name:'Returning 70.3',weeks:16,params:{raceType:'Half Ironman (70.3)',experience:'Advanced',maxHours:12,restDay:'Monday',twoADaysAllowed:false,swimComfort:'strong'}});
 const strategies: (Strategy | null)[] = [null];
 for (const progression of ['foundation','specific']) {
   for (const focus of ['swim','bike','run','consistency'] as const) {
@@ -88,6 +90,11 @@ const results = strategies.flatMap(strategy => cases.map((c) => {
     athleteContext: params.athleteContext,
   });
   const budgeted = enforceTriathlonTimeBudget({ weeks: scheduled.weeks, maxHours: params.maxHours, raceDate });
+  calibrate(budgeted.weeks, params, budgeted.weeks[0].startDate);
+  if(c.name==='Returning 70.3'&&!strategy){
+    const titles=budgeted.weeks.flatMap(w=>Object.values(w.days).flat().map(s=>typeof s==='string'?s:s.title));
+    for(const name of ['Bike Benchmark','Run Benchmark','Swim Benchmark','Bike Threshold']) if(!titles.includes(name))throw Error('Missing '+name);
+  }
   assertAthleteContextHonored(budgeted.weeks, params);
   const plan: GeneratedPlan = { planType: 'triathlon', params, weeks: budgeted.weeks };
   const validation = validateGeneratedPlan({ plan, expectedWeeks: c.weeks, userParams: params });
