@@ -195,3 +195,27 @@ test('a reviewed long session can shrink but cannot move or grow',()=>{
  long[0].editable=false;
  assert.equal(change(30),null);
 });
+
+test('Pip walks through actual blocks, edited anchors and measured targets',async()=>{
+ const {planTour}=await load('mobile/src/utils/planTour.ts');
+ const weeks=['Base','Build','Build','Build','Build','Taper'].map((phase,i)=>{
+  const date=new Date(Date.UTC(2027,0,4+7*i)).toISOString().slice(0,10);
+  return {startDate:date,phase,deload:i===4,days:{[date]:[
+   {title:'Long Run',priority:'anchor',durationMinutes:60},
+   {title:'Easy Swim',priority:'support',durationMinutes:25}
+  ]}};
+ });
+ const p={weeks,params:{bikeFtp:245,runPace:'4:30 / km',swimPace:'1:40 / 100m'}};
+ const t=planTour(p,weeks[1].startDate,'170',[{date:weeks[1].startDate,title:'Long Run',duration:35}]);
+ assert.equal(t.index,1);
+ assert.equal(t.blocks.map(b=>b.phase+b.first+'-'+b.last).join(','),'Base1-1,Build2-4,Deload5-5,Taper6-6');
+ assert.equal(t.weeks[1].keys.length,1);
+ assert.match(t.weeks[1].keys[0],/Long Run · 35 min/);
+ assert.equal(t.zones.bpm.join(','),'<145,145–152,153–161,162–169,170+');
+ assert.equal(t.targets.map(x=>x.value).join(','),'4:30 / km,245 W,1:40 / 100m');
+ const running=planTour({weeks,params:{planType:'running',raceDate:weeks[5].startDate}},'','');
+ assert.equal(running.targets.length,1);
+ assert.equal(running.targets[0].value,'Not established');
+ assert.equal(running.zones,null);
+ assert.equal(running.weeks[5].phase,'Race week');
+});
