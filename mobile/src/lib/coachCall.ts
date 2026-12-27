@@ -11,6 +11,7 @@ export type CallContext = {
 };
 type Handlers = {
   status: (value: string) => void;
+  userCaption: (value: string) => void;
   caption: (value: string) => void;
   proposal: (value: Draft) => void;
   failed: (message: string) => void;
@@ -79,13 +80,30 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
       if (peer.connectionState === 'failed') fail('The connection dropped. Try again.');
     });
     let words = '';
+    let turn = '', spoken = '', finished = false;
     listen(channel, 'message', (event) => {
       if (closed || typeof event.data !== 'string') return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'input_audio_buffer.speech_started') {
           handlers.status('Listening');
-          handlers.caption('');
+          turn = msg.item_id;
+          spoken = '';
+          finished = false;
+          handlers.userCaption('');
+        }
+        // Transcription is asynchronous. A late result must never replace a newer turn.
+        if (turn && msg.item_id === turn && !finished) {
+          if (msg.type === 'conversation.item.input_audio_transcription.delta' && typeof msg.delta === 'string') {
+            spoken += msg.delta;
+            handlers.userCaption(spoken);
+          } else if (msg.type === 'conversation.item.input_audio_transcription.completed') {
+            finished = true;
+            handlers.userCaption(msg.transcript?.trim() || spoken || 'No speech detected');
+          } else if (msg.type === 'conversation.item.input_audio_transcription.failed') {
+            finished = true;
+            handlers.userCaption('Caption unavailable for this turn.');
+          }
         }
         if (msg.type === 'input_audio_buffer.speech_stopped') handlers.status('Thinking…');
         if (msg.type === 'response.created') words = '';
@@ -132,7 +150,7 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
     const res = await apiFetch('/api/voice-coach', {
       method: 'POST',
       signal: controller.signal,
-      body: JSON.stringify({ ...context, mode: context.schedule ? 'week' : 'intake', sdp: offer.sdp }),
+      body: JSON.stringify({ ...context, captions: true, mode: context.schedule ? 'week' : 'intake', sdp: offer.sdp }),
     });
     if (!res.ok)
       return fail((await res.json().catch(() => null))?.error || 'Voice is unavailable on this server.');
