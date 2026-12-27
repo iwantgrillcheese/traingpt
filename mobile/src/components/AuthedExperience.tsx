@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { dateKey } from '../utils/history';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StyleSheet } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
@@ -12,7 +14,7 @@ import { colors } from '../design/theme';
 
 type RootTabs = {
   Today: undefined;
-  Schedule: { date: string; stamp: number } | undefined;
+  Schedule: { date: string; stamp: number; tour?: boolean } | undefined;
   Fitness: undefined;
   Settings: undefined;
 };
@@ -43,6 +45,9 @@ function CoreTabs({ initialRouteName }: { initialRouteName: keyof RootTabs }) {
       <Tab.Screen
         name="Schedule"
         component={ScheduleScreen}
+        initialParams={
+          initialRouteName === 'Schedule' ? { tour: true, date: dateKey(new Date()), stamp: 0 } : undefined
+        }
         options={{ tabBarIcon: ({ color }) => <Feather name="calendar" size={21} color={color} /> }}
       />
       <Tab.Screen
@@ -63,9 +68,10 @@ function CoreTabs({ initialRouteName }: { initialRouteName: keyof RootTabs }) {
 }
 
 export function AuthedExperience() {
+  const [created, mark] = useState(false);
   return (
-    <OnboardingGate>
-      <CoreTabs initialRouteName="Today" />
+    <OnboardingGate onPlanCreated={() => mark(true)}>
+      <CoreTabs initialRouteName={created ? 'Schedule' : 'Today'} />
     </OnboardingGate>
   );
 }
