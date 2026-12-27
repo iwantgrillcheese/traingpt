@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './helpers/load-ts.mjs';
-const { readDraft } = await load('mobile/src/utils/voiceDraft.ts');
+const { readDraft, openingInstructions } = await load('mobile/src/utils/voiceDraft.ts');
 const today = '2026-12-21';
 const draft = {
   raceType: 'Half Ironman (70.3)',
@@ -146,7 +146,7 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
       return new Response('answer');
     },
   });
-  const validator = await mock({ readDraft });
+  const validator = await mock({ readDraft, openingInstructions });
   const source = await readFile(new URL('../mobile/src/lib/coachCall.ts', import.meta.url), 'utf8');
   const m = new vm.SourceTextModule(stripTypeScriptTypes(source), {
     context,
@@ -161,6 +161,10 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
   try {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(sent[0]?.type, 'response.create');
+    assert.match(sent[0].response.instructions, /What race are you aiming for, and when is it\?/);
+    assert.equal(sent[0].response.instructions, openingInstructions(false));
+    assert.match(openingInstructions(true), /training going this week/);
+    assert.doesNotMatch(openingInstructions(true), /What race/);
     call.mute(true);
     assert.equal(track.enabled, false);
     call.mute(false);

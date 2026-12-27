@@ -87,3 +87,82 @@ test('strong emphasis reallocates more than five minutes with no net growth',()=
  const w={...week,days:{Tue:[workout('bike','bike_endurance',60)],Wed:[workout('swim','swim_endurance',60)]}};
  assert.deepEqual([...minutes(applyStrategy(w,{...plan,base:{...plan.base,emphasis:'strong'}}))],[45,75]);
 });
+
+const fitness=await load('mobile/src/utils/fitness.ts');
+const {evidence}=await load('mobile/src/utils/athleteEvidence.ts');
+const {calibrate}=await load('utils/calibration.ts');
+const today='2026-12-01';
+test('confirmed results use canonical units, expire and only affect relevant targets',()=>{
+ const run=fitness.calculate('run','8:03','','mi',today);
+ assert.equal(run.value,300);
+ assert.equal(fitness.liveTarget('Run Easy',[run],today,true),'5:47–6:11/km or slower at conversational effort');
+ assert.equal(fitness.liveTarget('Run Benchmark',[run],today,true),null);
+ assert.equal(fitness.calculate('power20','260','','mi',today).value,247);
+ assert.equal(fitness.calculate('cssPair','6:20','3:00','km',today).value,100);
+ assert.equal(fitness.calculate('cssPair','3:00','6:20','km',today),null);
+ assert.equal(fitness.current([run],'run','2027-02-01'),undefined);
+ assert.equal(fitness.history([run],'2026-11-30').length,0);
+});
+test('70.3 scenario is a sum including transitions with equivalent speed units',()=>{
+ const s=fitness.scenario('70.3','1:40','30','5:00','6',true);
+ assert.equal(s.total,1900+10800+6329+360);
+ assert.equal(fitness.raceGoal('5:00:00'),18000);
+ assert.equal(fitness.raceGoal('Finish'),null);
+ assert.equal(fitness.scenario('70.3','1:40','0','5:00','6',true),null);
+});
+test('matched HR windows distinguish recent shape from prior moving bests and ride averages',()=>{
+ const now=Date.parse(today);
+ const activity=(age,sport_type,distance,moving_time)=>({start_date:new Date(now-age*86400000).toISOString(),sport_type,distance,moving_time,average_heartrate:150,average_watts:190});
+ const e=evidence([activity(120,'Run',21100,5880),activity(3,'Ride',40000,4000),activity(7,'VirtualRide',35000,3600),...[3,7,35,48].map(age=>activity(age,'Run',5000,age>28?1800:1650))],now);
+ assert.equal(e.bestRecordedRuns[1].movingTime,'1:38:00');
+ assert.equal(e.recentRideCount,2);
+ assert.equal(e.comparableRunPaces.last28DaysPerKm,'5:30');
+ assert.equal(e.comparableRunPaces.prior28DaysPerKm,'6:00');
+});
+test('tests respect the first fortnight, deloads, recent numbers and athlete limits',()=>{
+ const schedule=(experience,fields={},deload=false)=>{
+ const weeks=[1,8,15].map(d=>({phase:'Base',deload,days:{['2026-12-'+String(d).padStart(2,'0')]:[{title:'Bike Endurance',...workout('bike','bike_endurance',50)}]}}));
+ return calibrate(weeks,{experience,raceDate:'2027-03-01',...fields},today).map(w=>Object.values(w.days)[0][0].title);
+ };
+ assert.deepEqual(schedule('Advanced'),['Bike Endurance','Bike Endurance','Bike Benchmark']);
+ assert.equal(schedule('Beginner')[2],'Bike Calibration');
+ assert.equal(schedule('Advanced',{bikeFtp:250})[2],'Bike Threshold');
+ assert.equal(schedule('Advanced',{},true)[2],'Bike Endurance');
+ assert.equal(schedule('Advanced',{athleteContext:{context:{avoidHardTrainingDays:['Tuesday']}}})[2],'Bike Endurance');
+});
+test('reset week removes test instructions even if the original type was easy',()=>{
+ for (const sport of ['swim','bike','run']){
+ const nextWeek={phase:'Base',days:{Tue:[{...workout(sport,sport+'_easy',50),title:sport+' Benchmark',details:'Hard test'}]}};
+ const inputs={plannedCount:5,completedCount:1,complianceRatio:.2,missedAnchors:[]};
+ const session=adaptNextWeek({inputs,nextWeek}).week.days.Tue[0];
+ assert.doesNotMatch(session.title+session.details,/Benchmark|Hard test/);
+ assert.equal(session.durationMinutes,40);
+ }
+});
+
+test('test dates follow each sport, skip protected weeks and respect recorded dates',()=>{
+ const make=()=>Array.from({length:10},(_,i)=>{
+  const date=new Date(Date.parse(today)+7*i*86400000).toISOString().slice(0,10);
+  return {phase:'Base',deload:i===3,days:{[date]:[{title:'Swim Technique',...workout('swim','swim_technique',40)}]}};
+ });
+ const p={experience:'Advanced',swimComfort:'strong',raceDate:'2027-04-01'};
+ const indices=(fields={},measured={})=>calibrate(make(),{...p,...fields},today,[],measured)
+ .flatMap((w,i)=>Object.values(w.days)[0][0].title==='Swim Benchmark'?[i]:[]);
+ assert.deepEqual(indices(),[0,6]);
+ assert.deepEqual(indices({swimComfort:'developing'}),[]);
+ assert.deepEqual(indices({swimPace:'1:40 / 100m'},{swim:'2026-11-10'}),[4]);
+ assert.deepEqual(indices({experience:'Beginner'}),[]);
+});
+test('adjacent quality days alternate, reps fit the available minutes and recovery remains easy',()=>{
+ const weeks=Array.from({length:5},(_,i)=>{
+  const date=d=>new Date(Date.parse(today)+(i*7+d)*86400000).toISOString().slice(0,10);
+  return {phase:'Build',days:{[date(0)]:[{title:'Run Threshold',...workout('run','run_quality',45)}],[date(1)]:[{title:'Bike Threshold',...workout('bike','bike_quality',40)}]}};
+ });
+ calibrate(weeks,{raceDate:'2027-04-01',planType:'triathlon',experience:'Advanced',bikeFtp:250,runPace:'5:00/km'},today);
+ const hard=weeks.map(w=>Object.values(w.days).flat().filter(s=>s.title.includes('Threshold')));
+ assert.deepEqual(hard.map(x=>x.length),[1,1,1,1,1]);
+ assert.deepEqual(hard.map(x=>x[0].sport),['bike','run','bike','run','bike']);
+ assert.match(hard[0][0].details,/2 × 6 min/);
+ assert.match(hard[4][0].details,/2 × 10 min/);
+ assert.match(hard[4][0].details,/7 min/);
+});

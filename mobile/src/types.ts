@@ -43,6 +43,7 @@ export type StravaActivityRow = {
 };
 
 export type PlanRow = {
+  finish_goal?:string|null;
   id: string;
   user_id?: string;
   race_type?: string | null;

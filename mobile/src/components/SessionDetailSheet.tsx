@@ -1,3 +1,5 @@
+import {useAuth} from '../auth/AuthProvider';
+import {history,liveTarget} from '../utils/fitness';
 import { runPaces } from '../utils/pace';
 import { useMetricPace } from '../components/RunPace';
 import { RunPace } from './RunPace';
@@ -50,6 +52,10 @@ function Workout({
     status = getCompletionStatus(session, completed),
     done = status === 'done';
   const km = useMetricPace();
+  const today=dateKey(new Date());
+  const tests=history(useAuth().user?.user_metadata?.fitness_tests_v1,today);
+  const target=!status&&!a&&!session.strava_id&&!session.training_paused&&session.date>=today&&!/taper|deload|recovery week|reduced long/i.test(session.details||'')?liveTarget(session.title||'',tests,today,km):null;
+  const benchmark=/benchmark|calibration/i.test(session.title||'');
   const display = (text: string) => (sport === 'Run' ? runPaces(text, km) : text);
   const workout = { ...session, structured_workout: structuredWorkout };
   const parts = breakdown(workout).map((p) => ({ ...p, body: display(p.body), amount: display(p.amount) }));
@@ -152,6 +158,8 @@ function Workout({
         </View>
         <View style={{ paddingHorizontal: 22, gap: 16, paddingTop: 15 }}>
           {sport === 'Run' ? <RunPace /> : null}
+          {target&&<View style={[ui.box,{gap:6}]}><Text style={ui.tag}>Current benchmark</Text><Text style={ui.title}>{target}</Text><Text style={ui.meta}>Use this guide in place of older numbers below. Keep easier recovery and warm-up targets.</Text></View>}
+          {benchmark&&<Text style={ui.label}>{/benchmark/i.test(session.title||'')?'After the test, log your result in Readiness → Benchmarks.':'Easy comparison only. Do not log this as a threshold.'}</Text>}
           {a ? <ActivityReview activity={a} session={session} /> : null}
           <View style={[ui.line, { gap: 8 }]}>
             <Text style={ui.title}>{a ? 'Original session focus' : 'Session focus'}</Text>
@@ -247,7 +255,7 @@ function Workout({
             <Text style={ui.label}>{getSessionPoints(session)} pts</Text>
           </View>
           {error ? <Text style={{ color: '#a13d37' }}>{error}</Text> : null}
-          {!a ? (
+          {!a && !benchmark ? (
             <Pressable
               disabled={generating}
               style={ui.line}

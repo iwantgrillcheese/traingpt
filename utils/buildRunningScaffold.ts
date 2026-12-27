@@ -18,7 +18,7 @@ function easyIntensity(params: UserParams): string {
   if (!match || Number(match[2]) >= 60) return 'Conversational effort, RPE 2–3/10; walk breaks are welcome.';
   const seconds = Number(match[1]) * 60 + Number(match[2]);
   const unit = params.paceUnit ?? (/\/\s*km/i.test(params.runPace ?? '') ? 'km' : 'mi');
-  const pace = (extra: number) => `${Math.floor((seconds + extra) / 60)}:${String((seconds + extra) % 60).padStart(2, '0')}`;
+  const pace = (offset: number) => { const extra = Math.round(offset / (unit === "km" ? 1.609344 : 1)); return `${Math.floor((seconds + extra) / 60)}:${String((seconds + extra) % 60).padStart(2, '0')}`; };
   return `Approximately ${pace(75)}–${pace(115)}/${unit}; conversational RPE 2–3/10 takes priority over pace.`;
 }
 

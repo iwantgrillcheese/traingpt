@@ -74,7 +74,7 @@ export function useTraining() {
         ).catch(() => null),
         supabase
           .from('plans')
-          .select('id,race_type,race_date')
+          .select('id,race_type,race_date,finish_goal:plan->params->>finishGoal')
           .eq('user_id', id)
           .order('created_at', { ascending: false })
           .limit(1),

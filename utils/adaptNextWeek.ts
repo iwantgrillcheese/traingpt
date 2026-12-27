@@ -80,7 +80,7 @@ function isAnchor(session: StructuredPlanSession) {
 function isQuality(session: StructuredPlanSession) {
   const type = String(session.type ?? '').toLowerCase();
   const title = String(session.title ?? '').toLowerCase();
-  return /quality/.test(type) || /threshold|intervals/.test(title);
+  return /quality/.test(type) || /threshold|intervals|benchmark/.test(title);
 }
 
 function annotate(session: StructuredPlanSession, reason: string) {
@@ -93,6 +93,17 @@ function downgradeToEndurance(session: StructuredPlanSession): { from: string; t
   const sport = String(session.sport ?? '').toLowerCase();
   const from = String(session.title ?? '');
 
+  if (['bike','run','swim'].includes(sport)) {
+    session.intensity = 'Easy';
+    session.purpose = 'Rebuild consistency';
+    session.coachNote = 'Keep this session comfortable.';
+    session.details = `Purpose: Rebuild consistency.\nWorkout: ${session.durationMinutes ?? ''} min easy aerobic ${sport} at comfortable effort.`;
+  }
+  if (sport === 'swim') {
+    session.title = 'Swim Technique';
+    session.type = 'swim_technique';
+    return { from, to: 'Swim Technique' };
+  }
   if (sport === 'bike') {
     session.title = 'Bike Endurance';
     session.type = 'bike_endurance';

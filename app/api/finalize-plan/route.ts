@@ -1,3 +1,6 @@
+import {calibrate} from '@/utils/calibration';
+import {evidence} from '@/mobile/src/utils/athleteEvidence';
+import {current,history as testHistory,clock} from '@/mobile/src/utils/fitness';
 import { applyStrategy, recentLoad, periodize } from '@/utils/coachStrategy';
 import { requestCoachStrategy } from '@/utils/requestCoachStrategy';
 import { validateConfirmedContext, resolveAthleteContext } from "@/utils/athleteContext";
@@ -104,53 +107,6 @@ function recentRows(rows: StravaHistoryRow[], days: number) {
     const ms = new Date(row.start_date ?? "").getTime();
     return Number.isFinite(ms) && ms >= cutoff;
   });
-}
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = values.slice().sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function computeStravaBaselines(rows: StravaHistoryRow[]) {
-  const recent = recentRows(rows, 120);
-  const runCandidates = recent.filter((row) => {
-    const sport = String(row.sport_type ?? "").toLowerCase();
-    return sport === "run" && (row.moving_time ?? 0) >= 25 * 60 && (row.moving_time ?? 0) <= 90 * 60;
-  });
-  const bikeCandidates = recent.filter((row) => {
-    const sport = String(row.sport_type ?? "").toLowerCase();
-    return sport === "bike" && (row.moving_time ?? 0) >= 30 * 60;
-  });
-
-  const runHrValues = runCandidates
-    .map((row) => row.average_heartrate)
-    .filter((value): value is number => Number.isFinite(value ?? Number.NaN));
-  const runSpeedValues = runCandidates
-    .map((row) => row.average_speed)
-    .filter((value): value is number => Number.isFinite(value ?? Number.NaN) && (value ?? 0) > 0)
-    .sort((a, b) => b - a)
-    .slice(0, 3);
-  const bikePowerValues = bikeCandidates
-    .map((row) => row.weighted_average_watts ?? row.average_watts ?? null)
-    .filter((value): value is number => Number.isFinite(value ?? Number.NaN) && (value ?? 0) > 0)
-    .sort((a, b) => b - a)
-    .slice(0, 3);
-
-  const highRunHr = runHrValues.length
-    ? runHrValues.slice().sort((a, b) => b - a)[Math.floor(runHrValues.length * 0.15)] ?? runHrValues[0]
-    : null;
-  const representativeRunSpeed = median(runSpeedValues);
-  const representativeBikePower = median(bikePowerValues);
-
-  return {
-    estimatedFtp: representativeBikePower ? Math.round(representativeBikePower * 0.95) : null,
-    estimatedLthr: highRunHr ? Math.round(highRunHr) : null,
-    estimatedThresholdPacePerKm: representativeRunSpeed
-      ? secondsToPacePerKm((1000 / representativeRunSpeed) * 1.02)
-      : null,
-  };
 }
 
 function inferAbilityFromStrava(rows: StravaHistoryRow[]): "beginner" | "intermediate" | "advanced" | null {
@@ -387,9 +343,10 @@ export async function POST(req: Request) {
     if (stravaRowsError) console.error("[finalize-plan] Strava history lookup failed; continuing without calibration", stravaRowsError);
 
     const stravaHistoryRows = (Array.isArray(stravaRowsRaw) ? stravaRowsRaw : []) as StravaHistoryRow[];
-    const inferredBaselines = computeStravaBaselines(stravaHistoryRows);
+    const tests=testHistory(user.user_metadata?.fitness_tests_v1,todayISO);
+    const run=current(tests,'run',todayISO), swim=current(tests,'swim',todayISO);
     const inferredAbility = inferAbilityFromStrava(stravaHistoryRows);
-    const stravaHistorySummary = buildStravaHistorySummary(stravaHistoryRows);
+    const stravaHistorySummary = stravaHistoryRows.length ? buildStravaHistorySummary(stravaHistoryRows)+' Recorded efforts, not thresholds or official PRs: '+JSON.stringify(evidence(stravaHistoryRows,Date.now())) : undefined;
 
     const preferredLongRideDayResolved = normalizeDayName(preferredLongRideDay);
     const preferredLongRunDayResolved = normalizeDayName(preferredLongRunDay);
@@ -415,14 +372,15 @@ export async function POST(req: Request) {
     }
     const finalBikeFtp = explicitFtp != null && String(explicitFtp).trim() !== ""
       ? Number(explicitFtp)
-      : inferredBaselines.estimatedFtp ?? undefined;
-    const { runPace: finalRunPace, paceUnit: finalPaceUnit } = normalizeRunMetric(runPace, paceUnit, inferredBaselines.estimatedThresholdPacePerKm ?? undefined);
+      : current(tests,'bike',todayISO)?.value;
+    const { runPace: finalRunPace, paceUnit: finalPaceUnit } = normalizeRunMetric(runPace, paceUnit, run ? secondsToPacePerKm(run.value) : undefined);
     const finalExperience = typeof experience === "string" && experience.trim() ? experience.trim() : inferredAbility ?? "Intermediate";
 
     let confirmedContext;
     try { confirmedContext = validateConfirmedContext(athleteContext, athleteNotesResolved); }
     catch { return NextResponse.json({ ok: false, error: "Review and confirm valid rules for your current comments." }, { status: 400 }); }
     const userParams: UserParams = resolveAthleteContext({
+      finishGoal: typeof body.finishGoal === "string" ? body.finishGoal.trim().slice(0,60) : undefined,
       raceType: raceType.trim(),
       raceDate: String(raceDate),
       experience: finalExperience,
@@ -431,7 +389,7 @@ export async function POST(req: Request) {
       bikeFTP: finalBikeFtp,
       bikeFtp: finalBikeFtp,
       runPace: finalRunPace,
-      swimPace: typeof swimPace === "string" && swimPace.trim() ? swimPace.trim() : undefined,
+      swimPace: typeof swimPace === "string" && swimPace.trim() ? swimPace.trim() : swim ? clock(swim.value)+" / 100m" : undefined,
       planType: normalizedPlanType,
       preferencesText: typeof preferencesText === "string" && preferencesText.trim() ? preferencesText.trim() : constraintsSummary,
       constraintsSummary,
@@ -538,6 +496,14 @@ export async function POST(req: Request) {
       }
     }
 
+    calibrate(planForStorage.weeks, userParams, todayISO, history, {
+      bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
+      run: runPace ? todayISO : run?.date,
+      swim: swimPace ? todayISO : swim?.date,
+    });
+    planForStorage.days=flattenWeekDays(planForStorage.weeks);
+    const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
+    if (!checked.ok) return NextResponse.json({ok:false,code:"PLAN_QUALITY_GATE_FAILED",error:"Benchmark scheduling failed validation. Your existing plan was not changed.",issues:checked.errors.slice(0,5)},{status:422});
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });

@@ -1,5 +1,5 @@
 import { apiFetch } from './api';
-import { readDraft, type Slot, type Draft } from '../utils/voiceDraft';
+import { openingInstructions, readDraft, type Slot, type Draft } from '../utils/voiceDraft';
 
 export type CallContext = {
   today: string;
@@ -68,7 +68,10 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
       if (closed) return;
       clearTimeout(deadline);
       handlers.status('Connected');
-      respond();
+      send({
+        type: 'response.create',
+        response: { instructions: openingInstructions(Boolean(context.schedule)) },
+      });
     });
     listen(channel, 'close', () => fail('Call disconnected.'));
     listen(peer, 'connectionstatechange', () => {
