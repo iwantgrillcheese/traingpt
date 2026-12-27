@@ -1,3 +1,4 @@
+import {Benchmarks} from '../components/Benchmarks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { shift } from '../utils/history';
 import { getSessionPriority } from '../utils/sessionPoints';
@@ -226,6 +227,7 @@ export function ProgressScreen() {
     <Page model={m}>
       <Text style={ui.head}>{tab ? 'Volume' : 'Readiness'}</Text>
       <Switch labels={['Readiness', 'Volume']} index={tab} pick={switchTo} />
+      {!tab && <Benchmarks log={m.log} plan={m.plan} sessions={sessions.filter(s=>!getCompletionStatus(s,completed))} today={m.today} />}
       {tab ? (
         <Volume log={m.log} today={m.today} />
       ) : (
