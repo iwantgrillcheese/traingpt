@@ -129,9 +129,9 @@ export function VoiceCoach({ context, onReview }: Props) {
               <Feather name="x" size={24} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ gap: 20, flexGrow: 1, justifyContent: 'center' }}>
+          <ScrollView contentContainerStyle={{ gap: 20, flexGrow: 1, justifyContent: caption ? 'flex-start' : 'center' }}>
             <Pip
-              size={draft ? 112 : 182}
+              size={draft || caption ? 112 : 182}
               animate={open}
               pose={
                 error
