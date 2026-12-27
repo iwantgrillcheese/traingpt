@@ -1,3 +1,12 @@
+export const raceOpening = "Hey, I’m Pip, your coach. I’m here to help you reach your race goal. What race are you aiming for, and when is it?";
+
+export function openingInstructions(week: boolean) {
+  const greeting = week
+    ? "Hey, it’s Pip. How’s training going this week?"
+    : raceOpening;
+  return `Speak only this greeting in English, exactly as written, then wait for the athlete to answer. “${greeting}”`;
+}
+
 const distances = ['Sprint', 'Olympic', 'Half Ironman (70.3)', 'Ironman (140.6)'] as const;
 const levels = ['Beginner', 'Intermediate', 'Advanced'] as const;
 export type Intake = {
