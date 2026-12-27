@@ -39,7 +39,7 @@ import { convertPlanToSessions } from "@/utils/convertPlanToSessions";
 import { enforceTriathlonScheduleConstraints } from "@/utils/enforceTriathlonScheduleConstraints";
 import { enforceTriathlonTimeBudget } from "@/utils/enforceTriathlonTimeBudget";
 import { repairGeneratedPlan } from "@/utils/repairGeneratedPlan";
-import { validateGeneratedPlan } from "@/utils/validateGeneratedPlan";
+import { validateGeneratedPlan, expectedPeakFloors, raceFamilyForValidation } from "@/utils/validateGeneratedPlan";
 import { buildRunningPlanScaffold } from "@/utils/buildRunningScaffold";
 
 export const runtime = "nodejs";
@@ -420,6 +420,13 @@ export async function POST(req: Request) {
     if('error' in assessed)return NextResponse.json({ok:false,code:'REVIEW_REQUIRED',error:assessed.error},{status:422});
     const {assessment}=assessed;
     userParams.assessment=assessment;
+    // A returning athlete's history may be incomplete. Never silently substitute
+    // an introductory training week for an unknown starting point.
+    const unresolved = assessment.missing.filter(s=>assessment.levels[s]==='returning');
+    if (unresolved.length) return NextResponse.json({
+      ok:false, code:'BASELINE_REQUIRED', sports:unresolved,
+      error:'I need your recent weekly minutes for '+unresolved.join(' and ')+'. Enter a typical week under training by sport, including any unrecorded sessions. Enter 0 if you did none. Your plan is unchanged.'
+    },{status:422});
     const strategy = await requestCoachStrategy(userParams, primaryWeeks, history);
     if (strategy && !secondaryEvent) weekMeta = periodize(weekMeta, strategy, finalExperience, history, weeklyHours);
     let generatedWeeksRaw: WeekJson[];
@@ -521,6 +528,25 @@ export async function POST(req: Request) {
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });
+    }
+
+    // Check actual calendar rows after scaling, calibration and conversion.
+    // A taper-only window is not a full race build. Never count the race or a
+    // later secondary event as evidence of preparation for the primary race.
+    if (normalizedPlanType === 'triathlon' && primaryWeeks >= 10 &&
+        ['half','ironman'].includes(raceFamilyForValidation(userParams.raceType))) {
+      const floors = expectedPeakFloors(userParams);
+      const gaps = (['bike','run'] as const).flatMap(sport=>{
+        const title = sport==='bike'?'Long Ride':'Long Run';
+        const target = sport==='bike'?floors.longRide:floors.longRun;
+        const peak = Math.max(0,...sessions.filter(s=>s.date < raceDate && s.title===title).map(s=>Number(s.duration)||0));
+        return peak<target ? [{sport,title,peak,target}] : [];
+      });
+      if(gaps.length) return NextResponse.json({
+        ok:false,code:'RACE_BUILD_GAP',gaps,
+        error:'Your draft falls short of the planned race build. '+gaps.map(g=>g.title+' peaks at '+g.peak+' min (plan target '+g.target+' min).').join(' ')+
+        ' Review recent weekly minutes and availability. If accurate, revisit the race timeline or goal. Your current plan is unchanged.'
+      },{status:422});
     }
 
     assertAthleteContextHonored(planForStorage.weeks, userParams);

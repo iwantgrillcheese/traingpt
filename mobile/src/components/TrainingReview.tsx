@@ -11,7 +11,7 @@ type Props = {
   history: boolean;
 };
 export function TrainingReview({ review: r, update, running, numbers, edit, history }: Props) {
-  const [open, show] = useState(false);
+  const [open, show] = useState(() => Object.values(r.levels).includes('returning') || Object.values(r.minutes).some(Boolean));
   const toggle = (label: string, selected: boolean, press: () => void) => (
     <Pressable
       key={label}

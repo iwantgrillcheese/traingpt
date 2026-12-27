@@ -27,6 +27,9 @@ export type Intake = {
   runLevel?:string;
   bikeLevel?:string;
   swimLevel?:string;
+  swimMinutes?:string;
+  bikeMinutes?:string;
+  runMinutes?:string;
 };
 export type Slot = {
   date: string;
@@ -68,6 +71,8 @@ export function readDraft(name: string, args: string, today: string, slots?: Slo
       ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].includes(v.restDay) &&
       validText(v.event) &&
       validText(v.target) &&
+      ['swimMinutes','bikeMinutes','runMinutes'].every(k=>v[k]===undefined||
+        (typeof v[k]==='string' && /^\d{0,4}$/.test(v[k]) && Number(v[k])<=2400)) &&
       ['swimLevel','bikeLevel','runLevel'].every(k=>v[k]===undefined||['','new','returning','regular'].includes(v[k])) &&
       ['ftp','css','runThreshold','runUnit','restrictions'].every(k=>v[k]===undefined||(typeof v[k]==='string'&&v[k].length<=200)) &&
       validText(v.notes, 1600)
