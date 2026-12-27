@@ -176,6 +176,14 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
     emit(input+'completed','a',{transcript:'Late'});
     emit(input+'failed','b');
     assert.deepEqual(captions,['','Race ','Race April','Race in April.','','Caption unavailable for this turn.']);
+    call.guide('Base');
+    assert.match(sent.at(-1).response.instructions,/Base/);
+    call.guide('Build');
+    call.guide('Recovery');
+    assert.equal(sent.at(-1).type,'response.cancel');
+    emit('response.done','c',{response:{status:'cancelled'}});
+    assert.match(sent.at(-1).response.instructions,/Recovery/);
+    assert.equal(sent.at(-1).response.tool_choice,'none');
     call.mute(true);
     assert.equal(track.enabled, false);
     call.mute(false);
@@ -236,4 +244,31 @@ test('Pip preserves confirmed weekly minutes including zero, rejects malformed v
  assert.equal(parse('120').value.bikeMinutes,'120');
  assert.equal(parse('120').value.runMinutes,'0');
  assert.equal(parse('2h'),null);
+});
+
+test('race and date suffice for review without fabricated benchmarks', () => {
+  const args = {raceType:draft.raceType,raceDate:draft.raceDate};
+  const result = readDraft('draft_plan',JSON.stringify(args),today);
+  assert.equal(result.value.event,args.raceType);
+  assert.equal(result.value.doubles,false);
+  assert.equal(result.value.ftp,undefined);
+  assert.equal(result.value.runMinutes,undefined);
+  assert.equal(readDraft('draft_plan',JSON.stringify({raceType:args.raceType}),today),null);
+});
+
+test('tour follows real recovery and key dates and respects running-only plans',async()=>{
+  const {guidedTour}=await load('mobile/src/utils/guidedTour.ts');
+  const weeks=['Base','Build','Recovery'].map((phase,i)=>({
+    startDate:['2026-12-21','2026-12-28','2027-01-04'][i],phase,
+    days:i?{}:{[today]:[{title:'Tempo',priority:'key',durationMinutes:60}]}
+  }));
+  const steps=guidedTour({weeks,params:{planType:'running'}},[{id:'run',date:today,title:'Tempo',duration:35}],today,170);
+  assert.equal(steps[2].start,'2027-01-04');
+  assert.match(steps[0].lines[0],/35 min/);
+  assert.equal(steps[3].workout,'run');
+  assert.doesNotMatch(steps.at(-1).lines.join(),/FTP|CSS/);
+  assert.match(steps.at(-1).lines.join(),/Z5/);
+  const short=guidedTour({weeks:weeks.slice(0,1)},[],today,null);
+  assert.equal(short.length,2);
+  assert.doesNotMatch(short.at(-1).lines.join(),/bpm/);
 });
