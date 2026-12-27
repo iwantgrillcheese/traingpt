@@ -27,44 +27,75 @@ import { useAuth } from '../auth/AuthProvider';
 
 import { runPaces } from '../utils/pace';
 import { useMetricPace } from '../components/RunPace';
-export function WorkoutRow({ m, x }: { m: Training; x: SessionRow }) {
+import { breakdown, focus } from '../utils/workout';
+
+export function WorkoutRow({ m, x, expanded = false }: { m: Training; x: SessionRow; expanded?: boolean }) {
   const paceKm = useMetricPace();
   const km = useAuth().user?.user_metadata?.distance_unit === 'km';
   const a = x.stravaActivity,
     status = getCompletionStatus(x, m.completed),
     sport = normalizeSport(x.sport);
+  const showDetails = expanded && sport !== 'Rest';
+  const parts = showDetails ? breakdown(x) : [];
+  const display = (text: string) => (sport === 'Run' ? runPaces(text, paceKm) : text);
   return (
-    <Pressable style={[ui.row, ui.line]} onPress={() => m.select(x.id)}>
-      <Thumb sport={sport} />
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text style={ui.label}>{runPaces(cleanTitle(x.title), paceKm)}</Text>
-        <Text style={ui.meta}>
-          {[
-            formatMinutes(x.duration),
-            a
-              ? 'planned'
-              : x.training_paused
-                ? 'Paused'
-                : status === 'done'
-                  ? 'Completed'
-                  : status === 'skipped'
-                    ? 'Skipped'
-                    : x.date < m.today && sport !== 'Rest'
-                      ? 'Missed'
-                      : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        {a ? (
-          <Text style={[ui.meta, { color: C.orange }]}>
-            Strava{a.moving_time ? ' · ' + value(a.moving_time) : ''}
-            {a.distance ? ' · ' + (km ? (a.distance / 1000).toFixed(1) + ' km' : value(a.distance, 1)) : ''}
-            {activityDay(a) !== x.date ? ' · ' + formatDay(activityDay(a)) : ''}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint="Opens full workout details"
+      style={showDetails ? [ui.box, { marginTop: 12, gap: 14 }] : undefined}
+      onPress={() => m.select(x.id)}
+    >
+      <View style={[ui.row, ui.line, showDetails && { paddingTop: 0 }]}>
+        <Thumb sport={sport} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={ui.label}>{runPaces(cleanTitle(x.title), paceKm)}</Text>
+          <Text style={ui.meta}>
+            {[
+              formatMinutes(x.duration),
+              a
+                ? 'planned'
+                : x.training_paused
+                  ? 'Paused'
+                  : status === 'done'
+                    ? 'Completed'
+                    : status === 'skipped'
+                      ? 'Skipped'
+                      : x.date < m.today && sport !== 'Rest'
+                        ? 'Missed'
+                        : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </Text>
-        ) : null}
+          {a ? (
+            <Text style={[ui.meta, { color: C.orange }]}>
+              Strava{a.moving_time ? ' · ' + value(a.moving_time) : ''}
+              {a.distance ? ' · ' + (km ? (a.distance / 1000).toFixed(1) + ' km' : value(a.distance, 1)) : ''}
+              {activityDay(a) !== x.date ? ' · ' + formatDay(activityDay(a)) : ''}
+            </Text>
+          ) : null}
+        </View>
+        <Feather name="chevron-right" size={17} color={C.gray} />
       </View>
-      <Feather name="chevron-right" size={17} color={C.gray} />
+      {showDetails &&
+        (parts.length ? (
+          parts.map((part, index) => (
+            <View key={index} style={{ gap: 4 }}>
+              <Text style={ui.meta}>{part.name}</Text>
+              <Text style={{ fontSize: 15, lineHeight: 22, color: C.ink }}>
+                {!!part.amount && (
+                  <Text style={ui.label}>
+                    {display(part.amount)}
+                    {part.body ? ' ' : ''}
+                  </Text>
+                )}
+                {display(part.body)}
+              </Text>
+            </View>
+          ))
+        ) : (
+          <Text style={ui.label}>{display(focus(x))}</Text>
+        ))}
     </Pressable>
   );
 }
@@ -110,13 +141,13 @@ export function ScheduleScreen() {
   const sessions = (d: string) => m.sessions.filter((s) => s.date === d);
   const entries = (d: string) => m.log.filter((e) => e.date === d);
   const extra = (d: string) => entries(d).filter((e) => e.session?.date !== d);
-  function contents(d: string) {
+  function contents(d: string, expanded = false) {
     const planned = sessions(d),
       other = extra(d);
     return (
       <View style={{ flex: 1 }}>
         {planned.map((x) => (
-          <WorkoutRow key={x.id} x={x} m={m} />
+          <WorkoutRow key={x.id} x={x} m={m} expanded={expanded} />
         ))}
         {other.map((e, i) => (
           <Pressable
@@ -141,7 +172,7 @@ export function ScheduleScreen() {
       </View>
     );
   }
-  function stats(ds: string[], month = false) {
+  function stats(ds: string[]) {
     const planned = ds
         .flatMap(sessions)
         .filter((s) => !s.training_paused && normalizeSport(s.sport) !== 'Rest'),
@@ -172,9 +203,8 @@ export function ScheduleScreen() {
                 flex: Math.max(1, s.duration || 0),
                 borderRadius: 6,
                 height: 5,
-                backgroundColor: month
-                  ? sportColor[normalizeSport(s.sport)] || '#bfcad5'
-                  : getCompletionStatus(s, m.completed) === 'done'
+                backgroundColor:
+                  getCompletionStatus(s, m.completed) === 'done'
                     ? '#c5dded'
                     : getCompletionStatus(s, m.completed) === 'skipped'
                       ? '#d4a891'
@@ -242,8 +272,7 @@ export function ScheduleScreen() {
     return dateKey(new Date(dt.getFullYear(), dt.getMonth() + n, 1));
   }
   const begin = month(0),
-    last = shift(month(1), -1),
-    ds = Array.from({ length: Number(last.slice(-2)) }, (_, i) => shift(begin, i));
+    last = shift(month(1), -1);
   const cells = Array.from({ length: 42 }, (_, i) => shift(monday(begin), i)).filter(
     (d, i) => i < 35 || monday(d) <= last,
   );
@@ -388,10 +417,8 @@ export function ScheduleScreen() {
           </View>
           <View>
             <Text style={ui.title}>{formatDay(anchor)}</Text>
-            {contents(anchor)}
+            {contents(anchor, true)}
           </View>
-          <Text style={ui.title}>Month overview</Text>
-          {stats(ds, true)}
         </ScrollView>
       )}
       <SessionDetailSheet {...m.sheet} />
