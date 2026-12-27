@@ -230,3 +230,10 @@ test('Pip walks through actual blocks, edited anchors and measured targets',asyn
  assert.equal(running.zones,null);
  assert.equal(running.weeks[5].phase,'Race week');
 });
+
+test('Pip preserves confirmed weekly minutes including zero, rejects malformed values',()=>{
+ const parse=bikeMinutes=>readDraft('draft_plan',JSON.stringify({...draft,bikeMinutes,runMinutes:'0'}),today);
+ assert.equal(parse('120').value.bikeMinutes,'120');
+ assert.equal(parse('120').value.runMinutes,'0');
+ assert.equal(parse('2h'),null);
+});
