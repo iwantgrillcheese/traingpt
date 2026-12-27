@@ -317,7 +317,7 @@ function isTriathlonPlan(userParams: UserParams): boolean {
   return /triathlon|sprint|olympic|70\.3|half ironman|ironman|140\.6/.test(race);
 }
 
-function raceFamilyForValidation(raceType: string): 'sprint' | 'olympic' | 'half' | 'ironman' | 'triathlon' {
+export function raceFamilyForValidation(raceType: string): 'sprint' | 'olympic' | 'half' | 'ironman' | 'triathlon' {
   const lower = raceType.toLowerCase();
   if (lower.includes('70.3') || lower.includes('half iron')) return 'half';
   if (lower.includes('ironman') || lower.includes('140.6')) return 'ironman';
@@ -333,7 +333,7 @@ function experienceTierForValidation(experience: unknown): 'beginner' | 'interme
   return 'intermediate';
 }
 
-function expectedPeakFloors(userParams: UserParams) {
+export function expectedPeakFloors(userParams: UserParams) {
   const family = raceFamilyForValidation(userParams.raceType);
   const tier = experienceTierForValidation(userParams.experience);
   if (family === 'sprint') return { longRide: tier === 'advanced' ? 70 : 50, longRun: tier === 'advanced' ? 45 : 30, brickRun: 8 };
