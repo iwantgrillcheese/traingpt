@@ -199,12 +199,13 @@ test('half marathon uses half-marathon targets', () => {
 });
 
 class AuthError extends Error {}
-async function finalize({ coachingReview,metrics={},athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
+async function finalize({ activities, coachingReview,metrics={},athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
   const calls = [];
   const query = {};
   for (const method of ['select', 'eq', 'gte', 'order', 'limit']) query[method] = () => query;
   query.abortSignal = async signal => {
     assert.ok(signal instanceof AbortSignal);
+    if(activities)return {data:activities,error:null};
     // Optional Strava outage must not prevent plan creation.
     return { data: null, error: { message: 'History unavailable' } };
   };
@@ -441,4 +442,33 @@ test('a heart-rate number is never a reviewed pace',async()=>{
  const {response,calls}=await finalize({coachingReview:{safety:'clear'},metrics:{runPace:'171'}});
  assert.equal(response.status,400);
  assert.equal(calls.length,0);
+});
+
+test('manual plan uses recent observations without inventing thresholds',async()=>{
+ const activities=[1,4,6,9].flatMap(days=>['Run','Ride','Swim'].map(sport_type=>({
+  start_date:new Date(Date.now()-days*86400000).toISOString(),sport_type,
+  moving_time:1800,distance:sport_type==='Run'?5000:sport_type==='Swim'?1500:15000,average_watts:180
+ })));
+ const settings={activities,coachingReview:{safety:'clear'},metrics:{paceUnit:'km'},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))};
+ const {calls,payload}=await finalize(settings);
+ assert.ok(calls.length,JSON.stringify(payload.error));
+ const {p_sessions:rows,p_plan:plan}=calls[0].args;
+ for(const text of ['6:00/km','180 W','2:00/100m'])assert.ok(rows.some(s=>s.details?.includes('Recent Strava reference '+text)),text);
+ assert.ok(!plan.params.bikeFtp&&!plan.params.runPace&&!plan.params.swimPace);
+ for(const options of [{activities:activities.slice(0,6)},{metrics:{useStravaHistory:false}},{activities:activities.map(a=>({...a,start_date:'2020-01-01'}))}]){
+  const result=await finalize({...settings,...options});
+  assert.ok(!result.calls[0].args.p_sessions.some(s=>s.details?.includes('Recent Strava reference')));
+ }
+});
+test('background rewrites retain pace, watts, and CSS',async()=>{
+ const {retainTarget}=await load('utils/sessionTargets.ts');
+ for(const target of ['156-180W','5:32/km','1:38 / 100m','8:00–8:40/mi']){
+  const text=retainTarget('Workout: easy\nIntensity: RPE 3\nCoach note: smooth',target);
+  assert.ok(text.includes(target)&&!text.includes('RPE')&&text.includes('smooth'));
+ }
+});
+
+test('manual running tempo has steady pace in athlete units even without Strava',async()=>{
+ const {calls}=await finalize({coachingReview:{safety:'clear'},metrics:{runPace:'7:00 / mi',paceUnit:'mi'},raceDate:iso(addDays(addWeeks(start,19),6))});
+ assert.ok(calls[0].args.p_sessions.some(s=>s.details?.includes('7:35–8:05/mi during steady work only')));
 });
