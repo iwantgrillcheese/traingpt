@@ -130,3 +130,12 @@ test('tests respect the first fortnight, deloads, recent numbers and athlete lim
  assert.equal(schedule('Advanced',{},true)[2],'Bike Endurance');
  assert.equal(schedule('Advanced',{athleteContext:{context:{avoidHardTrainingDays:['Tuesday']}}})[2],'Bike Endurance');
 });
+test('reset week removes test instructions even if the original type was easy',()=>{
+ for (const sport of ['swim','bike','run']){
+ const nextWeek={phase:'Base',days:{Tue:[{...workout(sport,sport+'_easy',50),title:sport+' Benchmark',details:'Hard test'}]}};
+ const inputs={plannedCount:5,completedCount:1,complianceRatio:.2,missedAnchors:[]};
+ const session=adaptNextWeek({inputs,nextWeek}).week.days.Tue[0];
+ assert.doesNotMatch(session.title+session.details,/Benchmark|Hard test/);
+ assert.equal(session.durationMinutes,40);
+ }
+});
