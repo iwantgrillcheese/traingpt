@@ -1,3 +1,7 @@
+import { useIsFocused, useNavigation, type NavigationProp } from '@react-navigation/native';
+import { WeekCoach } from '../components/WeekCoach';
+import { supabase } from '../lib/supabase';
+import { guidedTour, type Stop } from '../utils/guidedTour';
 const weekVisibility = { itemVisiblePercentThreshold: 10 };
 import { useEffect, useState } from 'react';
 import { Text, View, Pressable, ScrollView } from 'react-native';
@@ -108,6 +112,73 @@ export function ScheduleScreen() {
     [mode, pick] = useState(0),
     [entry, review] = useState<Entry | null>(null),
     [stamp, reset] = useState(0);
+  const nav = useNavigation<NavigationProp<RootTabParamList>>();
+  const focused = useIsFocused();
+  const { user } = useAuth();
+  const [requested, request] = useState(!!params?.tour);
+  const [tour, saveTour] = useState<{ id: string; steps: Stop[] } | null>(null);
+  const [index, go] = useState(0);
+  const [warning, warn] = useState('');
+  const steps = tour?.id === m.plan?.id ? tour?.steps : undefined;
+  const step = focused ? steps?.[index] : undefined;
+  function endTour() {
+    request(false);
+    saveTour(null);
+    go(0);
+  }
+  useEffect(() => {
+    if (!focused) endTour();
+  }, [focused]);
+  useEffect(() => {
+    const id = m.plan?.id;
+    if (!focused || !requested || m.loading || !id || !user) return;
+    let active = true;
+    warn('');
+    async function load() {
+      try {
+        const { data } = await supabase
+          .from('plans')
+          .select('plan')
+          .eq('id', id!)
+          .eq('user_id', user!.id)
+          .maybeSingle();
+        if (!active) return;
+        const rows = m.sessions.filter(
+          (x) => x.plan_id === id && !x.training_paused && normalizeSport(x.sport) !== 'Rest',
+        );
+        const stops = guidedTour(
+          data?.plan,
+          rows,
+          m.today,
+          user?.user_metadata?.training_defaults?.['Run threshold'],
+        );
+        if (!stops.length) throw Error();
+        saveTour({ id: id!, steps: stops });
+        go(0);
+        pick(1);
+        jump(stops[0].start);
+      } catch {
+        if (active) warn('Tour unavailable. Tap Pip tour to retry.');
+      } finally {
+        if (active) request(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [requested, focused, m.loading, m.plan?.id, user?.id]);
+  function move(delta: number) {
+    const next = steps?.[index + delta];
+    if (!next) {
+      endTour();
+      nav.navigate('Today');
+      return;
+    }
+    jump(next.start);
+    go(index + delta);
+  }
+  const featured = m.sessions.find((x) => x.id === step?.workout);
   const pref = 'calendar:' + useAuth().user?.id;
   useEffect(() => {
     let valid = true;
@@ -273,9 +344,11 @@ export function ScheduleScreen() {
   }
   const begin = month(0),
     last = shift(month(1), -1);
-  const cells = Array.from({ length: 42 }, (_, i) => shift(monday(begin), i)).filter(
-    (d, i) => i < 35 || monday(d) <= last,
-  );
+  const cells = step
+    ? Array.from({ length: step.days + 14 }, (_, i) => shift(monday(step.start), i - 7))
+    : Array.from({ length: 42 }, (_, i) => shift(monday(begin), i)).filter(
+        (d, i) => i < 35 || monday(d) <= last,
+      );
   return (
     <View style={[ui.screen, { paddingTop: safe.top }]}>
       <View style={{ paddingHorizontal: 21, paddingTop: 12, gap: 15, paddingBottom: 8 }}>
@@ -285,17 +358,27 @@ export function ScheduleScreen() {
         </View>
         <View style={ui.spread}>
           <Text style={ui.head}>Schedule</Text>
-          <Pressable onPress={() => jump(m.today)} style={[ui.box, { paddingVertical: 8 }]}>
-            <Text style={ui.meta}>Today</Text>
-          </Pressable>
+          {!step && m.plan && (
+            <Pressable hitSlop={8} onPress={() => request(!requested)}>
+              <Text style={[ui.label, { color: C.accent }]}>{requested ? 'Cancel' : 'Pip tour'}</Text>
+            </Pressable>
+          )}
+          {!step && (
+            <Pressable onPress={() => jump(m.today)} style={[ui.box, { paddingVertical: 8 }]}>
+              <Text style={ui.meta}>Today</Text>
+            </Pressable>
+          )}
         </View>
-        <Switch
-          labels={['Week', 'Calendar']}
-          index={mode}
-          pick={(n) => {
-            if (n !== mode) change(n, n === 1 ? (first === start ? anchor : first) : anchor);
-          }}
-        />
+        {warning ? <Text style={ui.meta}>{warning}</Text> : null}
+        {!step && (
+          <Switch
+            labels={['Week', 'Calendar']}
+            index={mode}
+            pick={(n) => {
+              if (n !== mode) change(n, n === 1 ? (first === start ? anchor : first) : anchor);
+            }}
+          />
+        )}
         {m.error ? <Text style={ui.meta}>{m.error}</Text> : null}
       </View>
       {m.loading ? (
@@ -325,101 +408,153 @@ export function ScheduleScreen() {
         />
       ) : (
         <ScrollView
-          key={'month' + begin}
+          key={'month' + begin + (step ? step.title : '')}
           refreshControl={<RefreshControl refreshing={m.refreshing} onRefresh={m.refresh} />}
           contentContainerStyle={{ padding: 21, gap: 19 }}
         >
-          <View style={ui.spread}>
-            <Text style={ui.title}>{dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</Text>
-            <View style={[ui.row, { gap: 27 }]}>
-              {[-1, 1].map((n) => (
-                <Pressable key={n} onPress={() => set(month(n))} hitSlop={10}>
-                  <Feather name={n < 0 ? 'chevron-left' : 'chevron-right'} size={20} />
-                </Pressable>
-              ))}
+          {step?.targets ? (
+            <Text style={ui.title}>Plan benchmarks</Text>
+          ) : featured ? (
+            <View>
+              <Text style={ui.title}>{formatDay(featured.date)}</Text>
+              <WorkoutRow m={m} x={featured} expanded />
             </View>
-          </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {'MTWTFSS'.split('').map((s, i) => (
-              <Text key={i} style={[ui.meta, { width: '14.28%', textAlign: 'center' }]}>
-                {s}
-              </Text>
-            ))}
-            {cells.map((d) => (
-              <Pressable
-                key={d}
-                accessibilityLabel={formatDay(d)}
-                onPress={() => set(d)}
-                style={{
-                  width: '14.28%',
-                  height: 56,
-                  alignItems: 'center',
-                  paddingTop: 5,
-                  opacity: d < begin || d > last ? 0.28 : 1,
-                }}
-              >
-                <View
-                  style={{
-                    width: 33,
-                    height: 33,
-                    borderRadius: 17,
-                    backgroundColor: anchor === d ? C.ink : 'transparent',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderWidth: d === m.today ? 1 : 0,
-                    borderColor: C.gray,
-                  }}
-                >
-                  <Text style={[ui.label, anchor === d && ui.white]}>{Number(d.slice(-2))}</Text>
+          ) : (
+            <>
+              <View style={ui.spread}>
+                <Text style={ui.title}>
+                  {step
+                    ? [step.start, shift(step.start, step.days - 1)]
+                        .map((d) =>
+                          parseDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+                        )
+                        .join(' – ')
+                    : dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                </Text>
+                <View style={[ui.row, { gap: 27 }]}>
+                  {!step &&
+                    [-1, 1].map((n) => (
+                      <Pressable key={n} onPress={() => set(month(n))} hitSlop={10}>
+                        <Feather name={n < 0 ? 'chevron-left' : 'chevron-right'} size={20} />
+                      </Pressable>
+                    ))}
                 </View>
-                <View style={{ flexDirection: 'row', gap: 3, marginTop: 5 }}>
-                  {[
-                    ...sessions(d)
-                      .filter((x) => !x.training_paused && normalizeSport(x.sport) !== 'Rest')
-                      .map((x) => ({
-                        s: normalizeSport(x.sport),
-                        status: getCompletionStatus(x, m.completed),
-                      })),
-                    ...extra(d).map((e) => ({ s: e.sport, status: 'done' })),
-                  ]
-                    .slice(0, 5)
-                    .map(({ s, status }, i) => {
-                      const color = sportColor[s] || C.gray;
-                      return status !== 'done' && (d < m.today || status === 'skipped') ? (
-                        <View key={i} style={{ width: 7, height: 2, backgroundColor: '#a3a5a7' }} />
-                      ) : (
-                        <View
-                          key={i}
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: 4,
-                            borderColor: color,
-                            borderWidth: 1,
-                            backgroundColor: status === 'done' ? color : 'transparent',
-                          }}
-                        />
-                      );
-                    })}
-                </View>
-              </Pressable>
-            ))}
-          </View>
-          <View style={[ui.spread, ui.line]}>
-            {['Swim', 'Bike', 'Run'].map((s) => (
-              <Text key={s} style={ui.meta}>
-                <Text style={{ color: sportColor[s] }}>● </Text>
-                {s}
-              </Text>
-            ))}
-            <Text style={ui.meta}>○ Planned</Text>
-            <Text style={ui.meta}>– Missed</Text>
-          </View>
-          <View>
-            <Text style={ui.title}>{formatDay(anchor)}</Text>
-            {contents(anchor, true)}
-          </View>
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                {'MTWTFSS'.split('').map((s, i) => (
+                  <Text key={i} style={[ui.meta, { width: '14.28%', textAlign: 'center' }]}>
+                    {s}
+                  </Text>
+                ))}
+                {cells.map((d) => (
+                  <Pressable
+                    key={d}
+                    accessibilityLabel={formatDay(d)}
+                    disabled={!!step}
+                    onPress={() => set(d)}
+                    style={{
+                      width: '14.28%',
+                      height: step ? 48 : 56,
+                      alignItems: 'center',
+                      paddingTop: 5,
+                      backgroundColor:
+                        step && d >= step.start && d < shift(step.start, step.days) ? C.soft : undefined,
+                      opacity: step
+                        ? d >= step.start && d < shift(step.start, step.days)
+                          ? 1
+                          : 0.22
+                        : d < begin || d > last
+                          ? 0.28
+                          : 1,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 33,
+                        height: 33,
+                        borderRadius: 17,
+                        backgroundColor: anchor === d ? C.ink : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderWidth: d === m.today ? 1 : 0,
+                        borderColor: C.gray,
+                      }}
+                    >
+                      <Text style={[ui.label, anchor === d && ui.white]}>{Number(d.slice(-2))}</Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 3, marginTop: 5 }}>
+                      {[
+                        ...sessions(d)
+                          .filter((x) => !x.training_paused && normalizeSport(x.sport) !== 'Rest')
+                          .map((x) => ({
+                            s: normalizeSport(x.sport),
+                            status: getCompletionStatus(x, m.completed),
+                          })),
+                        ...extra(d).map((e) => ({ s: e.sport, status: 'done' })),
+                      ]
+                        .slice(0, 5)
+                        .map(({ s, status }, i) => {
+                          const color = sportColor[s] || C.gray;
+                          return status !== 'done' && (d < m.today || status === 'skipped') ? (
+                            <View key={i} style={{ width: 7, height: 2, backgroundColor: '#a3a5a7' }} />
+                          ) : (
+                            <View
+                              key={i}
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 4,
+                                borderColor: color,
+                                borderWidth: 1,
+                                backgroundColor: status === 'done' ? color : 'transparent',
+                              }}
+                            />
+                          );
+                        })}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
+          {step?.lines?.map((line, i) => (
+            <Text key={i} style={[ui.label, ui.line]}>
+              {line}
+            </Text>
+          ))}
+          {!step && (
+            <>
+              <View style={[ui.spread, ui.line]}>
+                {['Swim', 'Bike', 'Run'].map((s) => (
+                  <Text key={s} style={ui.meta}>
+                    <Text style={{ color: sportColor[s] }}>● </Text>
+                    {s}
+                  </Text>
+                ))}
+                <Text style={ui.meta}>○ Planned</Text>
+                <Text style={ui.meta}>– Missed</Text>
+              </View>
+              <View>
+                <Text style={ui.title}>{formatDay(anchor)}</Text>
+                {contents(anchor, true)}
+              </View>
+            </>
+          )}
         </ScrollView>
+      )}
+      {step && steps && (
+        <WeekCoach
+          m={m}
+          tourWeek={monday(step.start)}
+          guide={{
+            title: step.title,
+            index,
+            count: steps.length,
+            text: featured ? step.text + ' ' + focus(featured) : step.text,
+            move,
+            skip: endTour,
+          }}
+        />
       )}
       <SessionDetailSheet {...m.sheet} />
       {entry?.activity ? (
