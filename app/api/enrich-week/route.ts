@@ -120,6 +120,7 @@ function buildEnrichUserPrompt({
 
   for (const [date, items] of Object.entries(week.days ?? {})) {
     for (const item of asStructuredSessions(items)) {
+      if (/benchmark|calibration|bike threshold|easy mobility/i.test(String(item.title))) continue;
       slots.push({
         date,
         sport: item.sport ?? '',
@@ -244,6 +245,7 @@ export async function POST(req: Request) {
     for (const [date, items] of Object.entries(week.days)) {
       const sessions = asStructuredSessions(items);
       for (const session of sessions) {
+        if (/benchmark|calibration|bike threshold|easy mobility/i.test(String(session.title))) continue;
         const match = enriched.find(
           (e) =>
             isPlainRecord(e) &&
@@ -264,7 +266,7 @@ export async function POST(req: Request) {
     const metadata = isPlainRecord(plan.metadata) ? plan.metadata : {};
     const enrichment = isPlainRecord(metadata.enrichment) ? metadata.enrichment : {};
     const enrichedWeeks = Array.isArray((enrichment as any).enrichedWeeks) ? (enrichment as any).enrichedWeeks : [];
-    const expected = Object.values(week.days).reduce((sum, slots) => sum + asStructuredSessions(slots).length, 0);
+    const expected = Object.values(week.days).reduce((sum, slots) => sum + asStructuredSessions(slots).filter(s=>!/benchmark|calibration|bike threshold|easy mobility/i.test(String(s.title))).length, 0);
     if (expected > 0 && enrichedCount === 0) return NextResponse.json({ ok: true, enrichedCount, kept: 'scaffold' });
     if (enrichedCount === expected && !enrichedWeeks.includes(weekIndex)) enrichedWeeks.push(weekIndex);
 
