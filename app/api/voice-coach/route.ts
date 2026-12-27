@@ -1,3 +1,4 @@
+import {planTour} from '@/mobile/src/utils/planTour';
 import {events} from '@/mobile/src/utils/planReview';
 import { openingInstructions } from '@/mobile/src/utils/voiceDraft';
 import {evidence} from '@/mobile/src/utils/athleteEvidence';
@@ -79,6 +80,15 @@ export async function POST(req: Request) {
         .maybeSingle();
       if (!data?.plan) return fail('Refresh your plan first.', 409);
       const p = data.plan.params;
+      if (typeof body.tourWeek === 'string' && Array.isArray(data.plan.weeks) && data.plan.weeks.length) {
+        const tour=planTour(data.plan,body.tourWeek,user.user_metadata?.training_defaults?.['Run threshold']);
+        context.walkthrough={
+          selected:tour.weeks[tour.index], next:tour.weeks.slice(tour.index+1,tour.index+4),
+          targets:tour.targets, runningZones:tour.zones, blocks:tour.blocks,
+          checkpoint:tour.checkpoint, goal:tour.goal,
+        };
+      }
+      context.schedule = body.schedule;
       context.plan = {
         event: p?.raceType,
         date: p?.raceDate,
@@ -92,7 +102,6 @@ export async function POST(req: Request) {
         assessment:p?.assessment,
         strategy: data.plan.metadata?.coachStrategy,
       };
-      context.schedule = body.schedule;
       context.last28days = body.log;
     }
     const properties = intake ? profile : change;
@@ -107,6 +116,7 @@ For example, for a 70.3 with ample time: “For Oceanside, I’d start by making
 Only then ask one useful follow-up. If the goal is unclear, ask what success would look like. If already clear, focus on the biggest uncertainty. Ask only for missing facts needed for a draft. Invite concerns naturally. Explain unfamiliar terms simply. Explain that confident swimmers can establish pace early. Recent consistency in each sport and available recovery determine when to test the bike and run. Existing results can replace testing. Never promise a particular week. Ask about fatigue and what felt unusually hard before interpreting heart rate changes. Beginners start with easy comparisons. Explain which tests would help. Offer Monday off or a compatible alternative and singles by default. Explain why. Confirm the proposed schedule together instead of asking athletes to design it. Use H:MM:SS for a specific finish target. Give candid goal feedback with uncertainty. Summarize and ask permission to prepare a draft. Call draft_plan only after confirmation. event is the race name, target is the finish goal or "Finish", notes summarize experience, fears, benchmarks, preferences and limitations in the athlete's words. Do not guess missing required facts. Explain unsupported distances and constraints. Never promise notes enforce scheduling rules.`
     : `Discuss the athlete's current training, goals and recent execution. Keep spoken replies to two short sentences, then pause. Check same-sport completed durations in last28days before judging a jump. Ignore estimated entries. A new plan does not imply a new athlete. If evidence is missing, ask for the longest recent comfortable session. If a workout looks too long, recommend a concrete shorter duration and offer to prepare it. When asked to shorten an editable workout, call propose_change immediately once the duration is clear. A slot with editable=true and shortenOnly=true is a long session you MAY shorten on the same date even if it is an anchor. Never move it. For editable=false never promise an edit or invent a reason. One editable slot per proposal, within its Monday-Sunday week. Move an easy session to an open day with unchanged minutes OR shorten it on its existing date to at least 20 minutes at easy effort. No swaps or added volume. Do not move anchors, races, doubles or hard sessions. Reason is a short plain-language explanation. Never claim a change was applied.`
 }
+${context.walkthrough ? `Open this call with a guided tour in English instead of a generic greeting. For this opening only, take up to 80 words. Start with the selected week and its purpose. Explain the next block and when volume eases, using the exact saved week numbers. A deload is lighter training, not a week off. Name the selected week's key session count and what to prioritize. Briefly summarize available FTP, run threshold and CSS with units, and estimated running Z2 if available. Never present averages as thresholds, invent missing numbers or assume cycling HR zones. If asked, give all five estimated running zones. End by asking what they would like adjusted. On follow-up use only the editable schedule slots for changes. Future weeks outside those slots are discussion only.` : ''}
 Athlete data: ${JSON.stringify(context).slice(0, 16000)}`;
     const model = process.env.VOICE_COACH_MODEL || 'gpt-realtime-2.1';
     const form = new FormData();
