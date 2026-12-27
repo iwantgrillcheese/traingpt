@@ -62,8 +62,11 @@ export function TodayScreen() {
   const upcoming = active.filter(s => s.plan_id === m.plan?.id && s.date >= m.today && s.date < shift(start,14));
   const schedule = upcoming.map((s,slot) => ({
     slot, date:s.date, sport:s.sport || '', title:s.title || '', minutes:s.duration || 0,
+    shortenOnly: /^long (run|ride)$/i.test(s.title || ''),
     editable: !m.paused && !s.strava_id && !getCompletionStatus(s,m.completed) &&
-      (s.duration || 0) >= 20 && /^(swim (technique|endurance)|bike endurance|run easy|easy run)$/i.test(s.title || '') &&
+      (/^long (run|ride)$/i.test(s.title || '')
+        ? (s.duration || 0) > 20
+        : (s.duration || 0) >= 20 && /^(swim (technique|endurance)|bike endurance|run easy|easy run)$/i.test(s.title || '')) &&
       upcoming.filter(other => other.date === s.date).length === 1,
   }));
   const status = x ? getCompletionStatus(x, m.completed) : null;
