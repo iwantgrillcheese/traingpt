@@ -53,7 +53,7 @@ export type PlanRow = {
 
 export type RootTabParamList = {
   Today: undefined;
-  Schedule: { date: string; stamp: number } | undefined;
+  Schedule: { date: string; stamp: number; tour?: boolean } | undefined;
   Fitness: undefined;
   Settings: undefined;
 };

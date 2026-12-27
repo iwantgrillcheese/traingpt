@@ -6,7 +6,6 @@ import Slider from '@react-native-community/slider';
 import { Button } from '../components/Coast';
 import { ui, C, Gradient } from '../components/TrainingUI';
 import { Highlights } from '../components/PlanGenerationExperience';
-import { Reveal } from '../components/Reveal';
 import Feather from '@expo/vector-icons/Feather';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
@@ -241,7 +240,6 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const step = current.key;
   const [editing, edit] = useState(false),
     [tags, change] = useState<string[]>([]),
-    [reveal, ready] = useState<{id:string;plan:import('../utils/planTour').TourPlan} | null>(null),
     [showHighlights, show] = useState(false),
     [include, allow] = useState(true);
   const stravaReady = strava.connected && include;
@@ -437,7 +435,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       setSuccess('Your calendar is ready. Meet Pip for a walkthrough.');
       setTimeout(() => {
         setGenerating(false);
-        ready({id:payload.planId || '',plan:payload.plan});
+        onPlanCreated?.();
       }, 1600);
     } catch (err) {
       console.error('[PlanScreen] plan generation failed', err);
@@ -455,7 +453,6 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     });
   if (showHighlights && highlights.length)
     return <Highlights count={strava.recentCount} items={highlights} finish={() => show(false)} />;
-  if (reveal !== null) return <Reveal id={reveal.id} plan={reveal.plan} finish={() => onPlanCreated?.()} />;
   if (generating)
     return (
       <PlanGenerationExperience

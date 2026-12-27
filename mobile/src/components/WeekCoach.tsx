@@ -1,3 +1,4 @@
+import type { Guide } from '../utils/guidedTour';
 import { Alert } from 'react-native';
 import { VoiceCoach } from './VoiceCoach';
 import { supabase } from '../lib/supabase';
@@ -5,7 +6,15 @@ import type { useTraining } from '../lib/useTraining';
 import { getCompletionStatus, normalizeSport } from '../utils/training';
 import { monday, shift } from '../utils/history';
 
-export function WeekCoach({ m, tourWeek }: { m: ReturnType<typeof useTraining>; tourWeek?: string }) {
+export function WeekCoach({
+  m,
+  tourWeek,
+  guide,
+}: {
+  guide?: Guide;
+  m: ReturnType<typeof useTraining>;
+  tourWeek?: string;
+}) {
   if (!m.plan) return null;
   const start = monday(m.today);
   const active = m.sessions.filter((s) => !s.training_paused && normalizeSport(s.sport) !== 'Rest');
@@ -31,6 +40,7 @@ export function WeekCoach({ m, tourWeek }: { m: ReturnType<typeof useTraining>; 
   }));
   return (
     <VoiceCoach
+      guide={guide}
       context={{
         tourWeek,
         today: m.today,
@@ -65,6 +75,7 @@ export function WeekCoach({ m, tourWeek }: { m: ReturnType<typeof useTraining>; 
           throw Error('Could not confirm this change. Check your calendar, rest days and availability.');
         }
         m.refresh();
+        guide?.skip();
         Alert.alert('Workout updated', session.title + ' · ' + v.date + ' · ' + v.minutes + ' min');
       }}
     />
