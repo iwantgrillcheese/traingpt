@@ -133,6 +133,7 @@ Athlete data: ${JSON.stringify(context).slice(0, 16000)}`;
         audio: {
           output: { voice: 'marin' },
           input: {
+            ...(body.captions === true ? { transcription: { model: 'gpt-4o-transcribe' } } : {}),
             turn_detection: {
               type: 'server_vad',
               silence_duration_ms: 850,
