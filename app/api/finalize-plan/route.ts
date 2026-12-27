@@ -498,6 +498,8 @@ export async function POST(req: Request) {
 
     calibrate(planForStorage.weeks,userParams,todayISO);
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
+    const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
+    if (!checked.ok) return NextResponse.json({ok:false,code:"PLAN_QUALITY_GATE_FAILED",error:"Benchmark scheduling failed validation. Your existing plan was not changed.",issues:checked.errors.slice(0,5)},{status:422});
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });
