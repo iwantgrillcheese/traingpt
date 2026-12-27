@@ -470,7 +470,9 @@ function makeSession(
   totalWeeks?: number,
   priority: ScaffoldSession['priority'] = 'support'
 ): ScaffoldSession {
-  const durationMinutes = minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  const planned = type==='long_ride'?weekMeta.plannedLong?.bike:type==='long_run'?weekMeta.plannedLong?.run:undefined;
+  const durationMinutes = planned ?? minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  if (planned && planned<60) rawDetails='Keep the entire session conversational with a gentle start and finish.';
   const family = raceFamily(userParams.raceType);
   const structured = composeSessionDetails({ type, family, durationMinutes, workout: rawDetails, userParams });
 
