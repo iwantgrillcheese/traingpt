@@ -199,7 +199,7 @@ test('half marathon uses half-marathon targets', () => {
 });
 
 class AuthError extends Error {}
-async function finalize({ athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
+async function finalize({ coachingReview,metrics={},athleteContext, athleteNotes, planType = 'running', raceType, maxHours = 8, sportAvailability, secondaryEvent, twoADaysAllowed, persistError = null, unavailableDays = [], restDay = 'Monday', preferredLongRunDay = 'Sunday', raceDate = iso(addDays(addWeeks(start, 59), 6)) } = {}) {
   const calls = [];
   const query = {};
   for (const method of ['select', 'eq', 'gte', 'order', 'limit']) query[method] = () => query;
@@ -218,7 +218,7 @@ async function finalize({ athleteContext, athleteNotes, planType = 'running', ra
     },
   });
   const response = await route.POST(new Request('https://traingpt.co/api/finalize-plan', { method: 'POST', body: JSON.stringify({
-    clientUserId: 'athlete', planType, raceType: raceType ?? (planType === 'running' ? 'Half Marathon' : 'Olympic'), raceDate,
+    clientUserId: 'athlete', coachingReview,...metrics,planType, raceType: raceType ?? (planType === 'running' ? 'Half Marathon' : 'Olympic'), raceDate,
     maxHours, experience: 'Intermediate', restDay, unavailableDays, preferredLongRunDay, sportAvailability, secondaryEvent, twoADaysAllowed, athleteContext, athleteNotes,
   }) }));
   return { response, payload: await response.json(), calls };
@@ -413,4 +413,32 @@ test('running enrichment can fail without losing the already-saved schedule', as
   assert.equal(result.kept, 'scaffold');
   assert.equal(result.enrichedCount, 0);
   assert.equal(writes, 0);
+});
+
+test('phase two holds unresolved restrictions before a plan can be replaced',async()=>{
+ for(const [coachingReview,athleteNotes] of [[{safety:'pending'},''],[{safety:'hold'},''],[{safety:'clear'},'No running until cleared.'],[undefined,'My doctor told me to stop.']]){
+   const {response,calls}=await finalize({coachingReview,athleteNotes});
+   assert.equal(response.status,422);
+   assert.equal(calls.length,0);
+ }
+});
+test('reviewed volume and measured targets survive the real route and conversion',async()=>{
+ const {response,calls,payload}=await finalize({planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6)),
+ coachingReview:{safety:'clear',power:true,levels:{swim:'returning',bike:'regular',run:'regular'},minutes:{swim:'30',bike:'120',run:'75'}},
+ metrics:{bikeFTP:240,runPace:'4:45 / km',paceUnit:'mi',swimPace:'1:38 / 100m'}});
+ assert.equal(response.status,200,JSON.stringify(payload.error));
+ const {p_plan:plan,p_sessions:rows}=calls[0].args;
+ assert.equal(plan.params.paceUnit,'km');
+ assert.equal(plan.params.assessment.baseline.run,75);
+ assert.equal(plan.params.assessment.sources.bike,'athlete');
+ assert.equal(plan.params.assessment.targets.bike,240);
+ assert.ok(rows.some(s=>/5:32\/km/.test(s.details)));
+ assert.ok(rows.some(s=>/156-180W/.test(s.details)));
+ assert.ok(rows.some(s=>/1:38/.test(s.details)));
+ assert.ok(plan.metadata.adjustments.length);
+});
+test('a heart-rate number is never a reviewed pace',async()=>{
+ const {response,calls}=await finalize({coachingReview:{safety:'clear'},metrics:{runPace:'171'}});
+ assert.equal(response.status,400);
+ assert.equal(calls.length,0);
 });
