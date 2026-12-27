@@ -103,11 +103,19 @@ export function VoiceCoach({ context, onReview }: Props) {
       >
         <Pip pose="hello" size={54} />
         <View style={{ flex: 1, gap: 3 }}>
-          <Text style={ui.label}>{intake ? 'Meet Pip, your AI coach' : 'Talk to Pip'}</Text>
+          <Text style={ui.label}>
+            {context.tourWeek
+              ? 'Walk me through it, Pip'
+              : intake
+                ? 'Meet Pip, your AI coach'
+                : 'Talk to Pip'}
+          </Text>
           <Text style={ui.meta}>
             {intake
               ? 'Tell your AI coach about your race and goals'
-              : 'Discuss your progress or adjust a workout'}
+              : context.tourWeek
+                ? 'Hear the plan and ask for adjustments'
+                : 'Discuss your progress or adjust a workout'}
           </Text>
         </View>
         <Feather name="chevron-right" size={18} color={C.accent} />
@@ -129,7 +137,13 @@ export function VoiceCoach({ context, onReview }: Props) {
               <Feather name="x" size={24} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ gap: 20, flexGrow: 1, justifyContent: caption ? 'flex-start' : 'center' }}>
+          <ScrollView
+            contentContainerStyle={{
+              gap: 20,
+              flexGrow: 1,
+              justifyContent: caption ? 'flex-start' : 'center',
+            }}
+          >
             <Pip
               size={draft || caption ? 112 : 182}
               animate={open}
@@ -216,7 +230,9 @@ export function VoiceCoach({ context, onReview }: Props) {
                     ? history
                       ? ' and summaries of up to a year of Strava activity including pace, heart rate and power'
                       : ''
-                    : ', plan notes, your schedule and recent training summaries'}{' '}
+                    : context.tourWeek
+                      ? ', plan priorities, training benchmarks, estimated running zones, your schedule and recent training summaries'
+                      : ', plan notes, your schedule and recent training summaries'}{' '}
                   to OpenAI. Calls end after 15 minutes. TrainGPT keeps no audio recording. Approved goals and
                   notes are saved with your plan.
                 </Text>

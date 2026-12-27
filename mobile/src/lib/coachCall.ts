@@ -6,6 +6,7 @@ export type CallContext = {
   schedule?: Slot[];
   log?: unknown[];
   planId?: string;
+  tourWeek?: string;
   history?: boolean;
 };
 type Handlers = {
@@ -70,7 +71,7 @@ export function connectCoach(context: CallContext, handlers: Handlers) {
       handlers.status('Connected');
       send({
         type: 'response.create',
-        response: { instructions: openingInstructions(Boolean(context.schedule)) },
+        response: context.tourWeek ? {} : { instructions: openingInstructions(Boolean(context.schedule)) },
       });
     });
     listen(channel, 'close', () => fail('Call disconnected.'));
