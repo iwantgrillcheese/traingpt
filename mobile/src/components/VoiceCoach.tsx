@@ -206,15 +206,15 @@ export function VoiceCoach({ context, onReview }: Props) {
                 </Text>
                 {intake && context.history && (
                   <View style={ui.spread}>
-                    <Text style={ui.label}>Share recent Strava volume</Text>
+                    <Text style={ui.label}>Share Strava training history</Text>
                     <Switch value={history} onValueChange={setHistory} />
                   </View>
                 )}
                 <Text style={ui.meta}>
-                  Starting a call streams microphone audio
+                  Starting a call streams microphone audio and current saved benchmarks
                   {intake
                     ? history
-                      ? ' and eight weeks of training totals'
+                      ? ' and summaries of up to a year of Strava activity including pace, heart rate and power'
                       : ''
                     : ', plan notes, your schedule and recent training summaries'}{' '}
                   to OpenAI. Calls end after 15 minutes. TrainGPT keeps no audio recording. Approved goals and
