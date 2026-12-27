@@ -108,13 +108,15 @@ Only then ask one useful follow-up. If the goal is unclear, ask what success wou
     : `Discuss the athlete's current training, goals and recent execution. Explain the tradeoff of a requested change. Use propose_change only when asked for a change. One editable slot per proposal, within its Monday-Sunday week. Move an easy session to an open day with unchanged minutes OR shorten it on its existing date to at least 20 minutes at easy effort. No swaps or added volume. Do not move anchors, races, doubles or hard sessions. Reason is a short plain-language explanation. Never claim a change was applied.`
 }
 Athlete data: ${JSON.stringify(context).slice(0, 16000)}`;
+    const model = process.env.VOICE_COACH_MODEL || 'gpt-realtime-2.1';
     const form = new FormData();
     form.set('sdp', body.sdp);
     form.set(
       'session',
       JSON.stringify({
         type: 'realtime',
-        model: process.env.VOICE_COACH_MODEL || 'gpt-realtime',
+        model,
+        ...(model.startsWith('gpt-realtime-2') ? { reasoning: { effort: 'low' } } : {}),
         instructions,
         output_modalities: ['audio'],
         max_output_tokens: 1000,
