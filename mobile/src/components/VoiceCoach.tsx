@@ -4,7 +4,7 @@ import { AppState, Modal, Pressable, ScrollView, Switch, Text, View } from 'reac
 import Feather from '@expo/vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C, ui } from './TrainingUI';
-import { connectCoach, type CallContext } from '../lib/coachCall';
+import { connectCoach, type CallContext, type AthleteTranscript } from '../lib/coachCall';
 import type { Draft } from '../utils/voiceDraft';
 
 type Props = {
@@ -16,6 +16,7 @@ export function VoiceCoach({ context, onReview }: Props) {
   const [open, show] = useState(false);
   const [status, setStatus] = useState('');
   const [caption, setCaption] = useState('');
+  const [athlete, setAthlete] = useState<AthleteTranscript | null>(null);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [muted, mute] = useState(false);
@@ -29,6 +30,7 @@ export function VoiceCoach({ context, onReview }: Props) {
     session.current?.close();
     session.current = null;
     setStatus('');
+    setAthlete(null);
     mute(false);
   }
   function dismiss() {
@@ -36,6 +38,7 @@ export function VoiceCoach({ context, onReview }: Props) {
     stop();
     show(false);
     setCaption('');
+    setAthlete(null);
     setDraft(null);
     setError('');
   }
@@ -55,6 +58,7 @@ export function VoiceCoach({ context, onReview }: Props) {
     if (session.current) return;
     setError('');
     setCaption('');
+    setAthlete(null);
     setStatus('Preparing audio…');
     frozen.current = context;
     session.current = connectCoach(
@@ -62,6 +66,7 @@ export function VoiceCoach({ context, onReview }: Props) {
       {
         status: setStatus,
         caption: setCaption,
+        transcript: setAthlete,
         proposal: (value) => {
           stop();
           setDraft(value);
@@ -86,6 +91,7 @@ export function VoiceCoach({ context, onReview }: Props) {
       show(false);
       setDraft(null);
       setCaption('');
+      setAthlete(null);
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Refresh your plan and try again.');
@@ -141,11 +147,11 @@ export function VoiceCoach({ context, onReview }: Props) {
             contentContainerStyle={{
               gap: 20,
               flexGrow: 1,
-              justifyContent: caption ? 'flex-start' : 'center',
+              justifyContent: status || caption ? 'flex-start' : 'center',
             }}
           >
             <Pip
-              size={draft || caption ? 112 : 182}
+              size={draft || status || caption ? 112 : 182}
               animate={open}
               pose={
                 error
@@ -204,13 +210,40 @@ export function VoiceCoach({ context, onReview }: Props) {
                 )}
               </>
             ) : status ? (
-              caption ? (
-                <View
-                  style={{ backgroundColor: C.soft, padding: 18, borderRadius: 22, borderTopLeftRadius: 5 }}
-                >
-                  <Text style={[ui.title, { lineHeight: 27 }]}>{caption}</Text>
+              <>
+                <View style={[ui.box, { gap: 6, borderTopRightRadius: 5 }]} testID="athlete-transcript">
+                  <View style={ui.row}>
+                    <Feather name="mic" size={15} color={C.accent} />
+                    <Text style={[ui.label, { color: C.accent }]}>Your words</Text>
+                  </View>
+                  <Text
+                    selectable
+                    style={athlete?.text ? [ui.title, { lineHeight: 25 }] : ui.meta}
+                  >
+                    {athlete?.text ||
+                      (athlete?.state === 'processing'
+                        ? 'Transcribing…'
+                        : athlete?.state === 'unavailable'
+                          ? 'Transcript unavailable. You can keep talking.'
+                          : athlete?.state === 'complete'
+                            ? 'No words detected.'
+                            : muted
+                              ? 'Microphone muted'
+                              : 'Your speech appears here after each pause.')}
+                  </Text>
+                  {!!athlete?.text && athlete.state === 'unavailable' && (
+                    <Text style={ui.meta}>Partial transcript</Text>
+                  )}
                 </View>
-              ) : null
+                {!!caption && (
+                  <View
+                    style={{ backgroundColor: C.soft, padding: 18, borderRadius: 22, borderTopLeftRadius: 5, gap: 6 }}
+                  >
+                    <Text style={[ui.label, { color: C.accent }]}>Pip</Text>
+                    <Text style={[ui.title, { lineHeight: 27 }]}>{caption}</Text>
+                  </View>
+                )}
+              </>
             ) : (
               <>
                 <Text style={[ui.title, { lineHeight: 26 }]}>
@@ -233,8 +266,8 @@ export function VoiceCoach({ context, onReview }: Props) {
                     : context.tourWeek
                       ? ', plan priorities, training benchmarks, estimated running zones, your schedule and recent training summaries'
                       : ', plan notes, your schedule and recent training summaries'}{' '}
-                  to OpenAI. Calls end after 15 minutes. TrainGPT keeps no audio recording. Approved goals and
-                  notes are saved with your plan.
+                  to OpenAI. Calls end after 15 minutes. Your on-screen transcript is temporary. TrainGPT keeps
+                  no audio recording or call transcript. Approved goals and notes are saved with your plan.
                 </Text>
               </>
             )}

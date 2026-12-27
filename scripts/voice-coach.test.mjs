@@ -80,6 +80,41 @@ test('SDP route rejects anonymous and non-audio sessions before contacting provi
   assert.equal((await post(true)).status, 400);
 });
 
+test('voice session opts in to athlete transcription only for supporting clients', async () => {
+  const sessions = [];
+  const route = await load(
+    'app/api/voice-coach/route.ts',
+    {
+      '@/lib/supabase/server': {
+        AuthError: class extends Error {},
+        createRouteSupabaseClient: async () => ({}),
+        requireUser: async () => ({ id: 'athlete' }),
+      },
+    },
+    { OPENAI_API_KEY: 'mock' },
+    {
+      FormData,
+      fetch: async (url, options) => {
+        assert.equal(url, 'https://api.openai.com/v1/realtime/calls');
+        sessions.push(JSON.parse(options.body.get('session')));
+        return new Response('answer');
+      },
+    },
+  );
+  for (const transcribe of [undefined, true]) {
+    const res = await route.POST(new Request('https://example.org', {
+      method: 'POST',
+      headers: { authorization: 'Bearer mock' },
+      body: JSON.stringify({ mode: 'intake', today, sdp: 'v=0 m=audio', transcribe }),
+    }));
+    assert.equal(res.status, 200);
+  }
+  assert.equal(sessions[0].audio.input.transcription, undefined);
+  assert.equal(sessions[1].audio.input.transcription.model, 'gpt-transcribe');
+  assert.deepEqual(sessions[0].audio.input.turn_detection, sessions[1].audio.input.turn_detection);
+  assert.deepEqual(sessions[1].output_modalities, ['audio']);
+});
+
 test('a mocked live call mutes, receives a draft, releases audio and never writes a plan', async () => {
   const { readFile } = await import('node:fs/promises');
   const { stripTypeScriptTypes } = await import('node:module');
@@ -88,7 +123,10 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
   const requests = [],
     sent = [],
     events = {},
-    proposals = [];
+    proposals = [],
+    transcripts = [],
+    captions = [];
+  let callBody;
   let released = false,
     closed = false;
   const track = {
@@ -141,8 +179,9 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
   }
   const rtc = await mock({ RTCPeerConnection: Peer, mediaDevices: { getUserMedia: async () => stream } });
   const api = await mock({
-    apiFetch: async (url) => {
+    apiFetch: async (url, options) => {
       requests.push(url);
+      callBody = JSON.parse(options.body);
       return new Response('answer');
     },
   });
@@ -156,7 +195,7 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
   await m.evaluate();
   const call = m.namespace.connectCoach(
     { today },
-    { status() {}, caption() {}, proposal: (d) => proposals.push(d), failed: assert.fail },
+    { status() {}, caption: (value) => captions.push(value), transcript: (value) => transcripts.push(value), proposal: (d) => proposals.push(d), failed: assert.fail },
   );
   try {
     await new Promise((resolve) => setImmediate(resolve));
@@ -169,6 +208,33 @@ test('a mocked live call mutes, receives a draft, releases audio and never write
     assert.equal(track.enabled, false);
     call.mute(false);
     assert.equal(track.enabled, true);
+    assert.equal(callBody.transcribe, true);
+    const emit = (type, item_id, extra = {}) =>
+      events.message({ data: JSON.stringify({ type, item_id, content_index: 0, ...extra }) });
+    const last = () => ({ ...transcripts.at(-1) });
+    emit('input_audio_buffer.speech_started', 'first');
+    assert.deepEqual(last(), { text: '', state: 'listening' });
+    emit('input_audio_buffer.speech_stopped', 'first');
+    assert.equal(last().state, 'processing');
+    emit('conversation.item.input_audio_transcription.delta', 'first', { delta: 'I want ' });
+    emit('conversation.item.input_audio_transcription.delta', 'first', { delta: '4:45' });
+    assert.deepEqual(last(), { text: 'I want 4:45', state: 'processing' });
+    emit('response.output_audio_transcript.delta', 'pip', { delta: 'Great goal!' });
+    assert.equal(captions.at(-1), 'Great goal!');
+    assert.equal(last().text, 'I want 4:45');
+    emit('conversation.item.input_audio_transcription.completed', 'first', { transcript: 'I want 4:45.' });
+    assert.deepEqual(last(), { text: 'I want 4:45.', state: 'complete' });
+    emit('input_audio_buffer.speech_started', 'second');
+    emit('conversation.item.input_audio_transcription.completed', 'first', { transcript: 'Old turn' });
+    assert.deepEqual(last(), { text: '', state: 'listening' });
+    emit('input_audio_buffer.speech_stopped', 'second');
+    emit('conversation.item.input_audio_transcription.failed', 'second');
+    assert.equal(last().state, 'unavailable');
+    emit('input_audio_buffer.speech_started', 'third');
+    emit('conversation.item.input_audio_transcription.completed', 'third', { transcript: 'April 3rd.' });
+    assert.deepEqual(last(), { text: 'April 3rd.', state: 'complete' });
+    emit('conversation.item.input_audio_transcription.delta', 'third', { delta: 'Unexpected late delta' });
+    assert.equal(last().text, 'April 3rd.');
     events.message({
       data: JSON.stringify({
         type: 'response.done',
