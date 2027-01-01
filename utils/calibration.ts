@@ -113,9 +113,14 @@ export function calibrate(
           continue;
         next.set(sport, t + 42 * day);
         title = sport[0].toUpperCase() + sport.slice(1) + (test ? ' Benchmark' : ' Calibration');
+        const easyWarm = Math.min(8, Math.max(5, minutes - 15));
         work = test
-          ? protocols[sport]
-          : 'Warm up easily, then spend 10 min at conversational effort with breaks as needed. Finish easy. Record distance, effort and heart rate if available.';
+          ? sport === 'bike'
+            ? `Warm up progressively for 15 min. Ride 20 min hard and evenly paced. Cool down easily for ${minutes - 35} min. Record the 20 min average watts only.`
+            : sport === 'run'
+              ? `Warm up for 10 min. Run 30 min at a hard, even, sustainable effort on flat ground. Cool down easily for ${minutes - 40} min. Record the 30 min average pace as a field estimate.`
+              : protocols.swim
+          : `Warm up easily for ${easyWarm} min. Spend 10 min at conversational effort with breaks as needed. Cool down easily for ${minutes - easyWarm - 10} min. Record distance, effort and heart rate if available.`;
         intensity = test
           ? 'Hard only if rested, healthy and familiar with this test. Otherwise keep the session easy.'
           : 'Easy throughout. Repeat under similar conditions to compare.';

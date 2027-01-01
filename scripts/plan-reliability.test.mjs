@@ -1056,3 +1056,140 @@ test('unknown history uses an experience template, not a peak or a zero', async 
   assert.ok(easy.first < easy.peak || easy.peak < trained.peak);
   assert.deepEqual(novice.payload.plan, JSON.parse(JSON.stringify(novice.calls[0].args.p_plan)));
 });
+
+test('70.3 prescriptions name warmup, work and cooldown that sum to the delivered duration', async () => {
+  const calibration = await load('utils/calibration.ts');
+  const phases = ['Base', 'Base', 'Base', 'Build', 'Build', 'Build', 'Peak', 'Peak', 'Taper', 'Taper'];
+  const weeksFor = params => phases.map((phase, i) => triathlon.buildTriathlonWeekScaffold({
+    userParams: params,
+    index: i,
+    totalWeeks: 10,
+    weekMeta: {
+      label: `Week ${i + 1}`,
+      phase,
+      startDate: iso(addWeeks(new Date('2027-01-04T12:00:00'), i)),
+      deload: i > 0 && i < 8 && (i + 1) % 4 === 0,
+    },
+  }));
+  const flat = week => Object.entries(week.days).flatMap(([date, slots]) => slots.map(session => ({ ...session, date })));
+  const segmentSum = details => {
+    const line = String(details || '').split('\n').find(item => item.startsWith('Workout:')) || '';
+    assert.match(line, /^Workout: \d+min\. /);
+    const parts = [...line.replace(/^Workout:\s*\d+min\.\s*/, '').matchAll(/(\d+) min\b/g)].map(match => Number(match[1]));
+    assert.ok(parts.length >= 1, line);
+    return parts.reduce((sum, part) => sum + part, 0);
+  };
+  const trained = {
+    raceType: '70.3', raceDate: '2027-06-20', maxHours: 10, experience: 'Intermediate', restDay: 'Monday',
+    twoADaysAllowed: true, bikeFtp: 220, runPace: '7:30 / mi', paceUnit: 'mi', swimPace: '1:45 / 100m', swimComfort: 'strong',
+    assessment: { levels: { swim: 'regular', bike: 'regular', run: 'regular' } },
+  };
+  const returning = {
+    raceType: 'Half Ironman (70.3)', raceDate: '2027-06-20', maxHours: 8, experience: 'Returning', restDay: 'Monday',
+    swimComfort: 'developing', assessment: { levels: { swim: 'returning', bike: 'returning', run: 'returning' } },
+  };
+  const trainedWeeks = weeksFor(trained);
+  const returningWeeks = weeksFor(returning);
+  for (const week of [...trainedWeeks, ...returningWeeks]) {
+    const sessions = flat(week).filter(session => session.type !== 'race_day');
+    assert.ok(sessions.length > 0);
+    for (const session of sessions) {
+      assert.ok(session.durationMinutes > 0);
+      assert.ok(String(session.details).length > 40);
+      assert.equal(segmentSum(session.details), session.durationMinutes, session.title + ' ' + session.details);
+    }
+  }
+  const opening = flat(trainedWeeks[0]);
+  const openingDates = new Map(opening.map(session => [session.type, session.date]));
+  assert.equal(openingDates.get('long_ride'), openingDates.get('brick_run'));
+  assert.notEqual(openingDates.get('long_ride'), openingDates.get('long_run'));
+  const swims = opening.filter(session => session.sport === 'swim');
+  assert.ok(swims.length >= 2 && swims.length <= 3);
+  assert.ok(swims.some(session => /catch-up drill/.test(session.details) && /easy swim recovery/.test(session.details)));
+  assert.ok(swims.some(session => /smooth aerobic swim repeat/.test(session.details) && !/catch-up drill/.test(session.details)));
+  const warmup = opening.find(session => session.type === 'long_ride').details.match(/(\d+) min [^+\n]*warmup/);
+  assert.ok(warmup && Number(warmup[1]) <= 15);
+  const build = flat(trainedWeeks[4]);
+  const threshold = build.find(session => session.title === 'Bike Threshold');
+  assert.ok(threshold);
+  assert.match(threshold.details, /95-100% FTP/);
+  assert.match(threshold.intensity, /95-100% FTP|209-220W/);
+  const taperRide = flat(trainedWeeks[8]).find(session => session.type === 'long_ride');
+  const peakRide = flat(trainedWeeks[6]).find(session => session.type === 'long_ride');
+  const firstRide = opening.find(session => session.type === 'long_ride');
+  assert.ok(firstRide.durationMinutes < peakRide.durationMinutes);
+  assert.ok(taperRide.durationMinutes < peakRide.durationMinutes);
+  assert.doesNotMatch(taperRide.details, /threshold/);
+  const cautious = flat(returningWeeks[4]);
+  const cautiousText = cautious.map(session => [session.title, session.purpose, session.details, session.intensity].join(' ')).join('\n');
+  assert.equal(cautious.some(session => /Threshold|Tempo/.test(session.title)), false);
+  assert.equal(cautious.find(session => session.sport === 'bike' && session.priority === 'key').title, 'Bike Endurance');
+  assert.doesNotMatch(cautiousText, /\d:\d\d|FTP|\bthreshold\b|\btempo\b|82-90/i);
+  const labeledReturning = weeksFor({ ...trained, experience: 'Intermediate', assessment: returning.assessment });
+  assert.equal(flat(labeledReturning[4]).some(session => /Threshold/.test(session.title)), false);
+  calibration.calibrate(trainedWeeks, { ...trained, bikeFtp: undefined, runPace: undefined, swimPace: undefined }, '2027-01-04');
+  const benchmark = flat(trainedWeeks[2]).find(session => session.title === 'Bike Benchmark');
+  assert.ok(benchmark, 'trained base week should offer a bike benchmark');
+  assert.match(benchmark.details, /15 min/);
+  assert.match(benchmark.details, /20 min hard/);
+  assert.match(benchmark.details, new RegExp(`Cool down easily for ${benchmark.durationMinutes - 35} min`));
+  calibration.calibrate(returningWeeks, returning, '2027-01-04');
+  const returningText = returningWeeks.flatMap(flat).map(session => session.details).join('\n');
+  assert.doesNotMatch(returningText, /20 min hard|30 min at a hard/);
+
+  const guarded = weeksFor(trained)[4];
+  const guardedSession = Object.values(guarded.days).flat().find(session => session.title === 'Bike Threshold');
+  guardedSession.durationMinutes -= 5;
+  guardedSession.coachNote = 'Finish comfortably. Review effort before increasing work.';
+  const guardedDetails = guardedSession.details;
+  const custom = weeksFor(trained)[0];
+  const customSession = Object.values(custom.days).flat().find(session => session.type === 'long_ride');
+  customSession.details = customSession.details.replace('progressive', 'context-specific');
+  const secondary = weeksFor(trained)[1];
+  const secondarySession = Object.values(secondary.days).flat().find(session => session.type === 'swim_endurance');
+  secondarySession.title = 'Secondary Swim';
+  secondarySession.durationMinutes -= 4;
+  const beforeSecondary = secondarySession.details;
+  triathlon.alignHalfPrescriptions([guarded, custom, secondary], trained);
+  assert.equal(guardedSession.details, guardedDetails);
+  assert.match(customSession.details, /context-specific/);
+  assert.equal(secondarySession.details, beforeSecondary);
+  const trimmed = weeksFor(trained)[0];
+  const trimmedRide = Object.values(trimmed.days).flat().find(session => session.type === 'long_ride');
+  trimmedRide.durationMinutes = 8;
+  triathlon.alignHalfPrescriptions([trimmed], trained);
+  assert.equal(segmentSum(trimmedRide.details), 8);
+  assert.match(trimmedRide.coachNote, /Fuel every/);
+});
+
+test('70.3 route persists trimmed durations and does not invent a hard test for returning athletes', async t => {
+  routeClock(t)('2027-01-04T12:00:00Z');
+  const block = { focus: 'balanced', objective: 'Build durability' };
+  const agent = async request => ({ output_text: JSON.stringify(request.instructions.includes('Independently')
+    ? { approved: true, summary: 'Checked' }
+    : { base: block, build: block, peak: block, assessment: 'Template', reason: 'Manual inputs', pace: 'standard' }) });
+  const shared = { agent, planType: 'triathlon', raceType: '70.3', maxHours: 8, twoADaysAllowed: true, raceDate: '2027-04-04', activities: [] };
+  const trained = await finalize({ ...shared, metrics: { engine: 'v2', useStravaHistory: false, experience: 'Intermediate' },
+    coachingReview: { safety: 'clear', minutes: { bike: '180', run: '40', swim: '40' }, longest: { bike: '70', run: '30' }, levels: { bike: 'regular', run: 'regular', swim: 'regular' } } });
+  assert.equal(trained.response.status, 200, trained.payload.error);
+  assert.equal(trained.calls.length, 1);
+  const plan = trained.calls[0].args.p_plan;
+  const rows = trained.calls[0].args.p_sessions;
+  assert.deepEqual(rows.map(session => [session.date, session.raw.title, session.duration]),
+    plan.weeks.flatMap(week => Object.entries(week.days).flatMap(([date, slots]) => slots.map(session => [date, session.title, session.durationMinutes ?? null]))));
+  const owned = plan.weeks.flatMap(week => Object.values(week.days).flat()).filter(session =>
+    /Workout:\s*\d+min\. \d+ min /.test(session.details || '') && !/benchmark|calibration/i.test(session.title || ''));
+  assert.ok(owned.length > 0);
+  for (const session of owned) {
+    const line = session.details.split('\n').find(item => item.startsWith('Workout: '));
+    const parts = [...line.replace(/^Workout:\s*\d+min\.\s*/, '').matchAll(/(\d+) min\b/g)].map(match => Number(match[1]));
+    assert.equal(parts.reduce((sum, part) => sum + part, 0), session.durationMinutes, session.title + ' ' + line);
+  }
+  assert.ok(plan.weeks.some(week => Object.values(week.days).flat().some(session => /Benchmark|Calibration/.test(session.title || ''))));
+  const returning = await finalize({ ...shared, metrics: { engine: 'v2', useStravaHistory: false, experience: 'Returning' },
+    coachingReview: { safety: 'clear', minutes: { bike: '40', run: '20', swim: '20' }, longest: {}, levels: { bike: 'returning', run: 'returning', swim: 'returning' } } });
+  assert.equal(returning.response.status, 200, returning.payload.error);
+  assert.equal(returning.calls.length, 1);
+  const returningText = returning.calls[0].args.p_sessions.map(session => session.raw.details || '').join('\n');
+  assert.doesNotMatch(returningText, /20 min hard|30 min at a hard|95-100% FTP|82-90% FTP/);
+});

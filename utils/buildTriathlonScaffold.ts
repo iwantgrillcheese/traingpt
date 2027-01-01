@@ -302,8 +302,16 @@ function composeSessionDetails(args: {
   workout: string;
   userParams: UserParams;
 }): { details: string; purpose: string; intensity: string; coachNote: string } {
-  const purpose = sessionPurpose(args.type, args.family);
-  const intensity = sessionIntensity(args.type, args.userParams);
+  const purpose = args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
+    ? 'Build controlled threshold power while protecting the weekend long ride.'
+    : args.family === 'half' && args.type === 'run_easy'
+      ? 'Add low-stress aerobic running and relaxed strides. No hard reps.'
+      : sessionPurpose(args.type, args.family);
+  const intensity = args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
+    ? (ftpRange(args.userParams.bikeFtp, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.'
+    : args.family === 'half' && args.type === 'bike_endurance'
+      ? ftpRange(args.userParams.bikeFtp, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.'
+      : sessionIntensity(args.type, args.userParams);
   const coachNote = sessionCoachNote(args.type, args.family);
   const workout = withDuration(args.durationMinutes, args.workout);
 
@@ -472,9 +480,10 @@ function makeSession(
 ): ScaffoldSession {
   const planned = type==='long_ride'?weekMeta.plannedLong?.bike:type==='long_run'?weekMeta.plannedLong?.run:undefined;
   const durationMinutes = planned ?? minutesForSession(type, userParams, weekMeta, index, totalWeeks);
-  if (planned && planned<60) rawDetails='Keep the entire session conversational with a gentle start and finish.';
   const family = raceFamily(userParams.raceType);
-  const structured = composeSessionDetails({ type, family, durationMinutes, workout: rawDetails, userParams });
+  const prescribed = family === 'half' ? prescribeHalf(type, durationMinutes, phaseIntensity(weekMeta.phase, weekMeta.deload), userParams) : null;
+  if (!prescribed && planned && planned<60) rawDetails='Keep the entire session conversational with a gentle start and finish.';
+  const structured = composeSessionDetails({ type, family, durationMinutes, workout: prescribed ?? rawDetails, userParams });
 
   return {
     sport,
@@ -561,6 +570,272 @@ function getRunQualityDetails(userParams: UserParams, weekMeta: WeekMeta) {
 
 function canThreshold(p: UserParams) {
   return /intermediate|advanced/i.test(p.experience || '');
+}
+
+// Athletic background and measured capacity can support hard work. A novice,
+// new, or returning label cannot, even if a pace or FTP was typed in.
+function aggressiveOk(p: UserParams, sport: 'swim' | 'bike' | 'run') {
+  const level = p.assessment?.levels?.[sport];
+  if (level === 'new' || level === 'returning') return false;
+  const text = String(p.experience ?? '');
+  if (/beginner|novice|\bnew\b|returning/i.test(text)) return false;
+  return /intermediate|advanced|experienced|competitive/i.test(text) || level === 'regular';
+}
+
+type PrescriptionPart = { minutes: number; label: string };
+
+function easyPrescription(total: number) {
+  return `${total}min. ${total} min easy and conversational`;
+}
+
+function formatParts(total: number, parts: PrescriptionPart[]) {
+  const sum = parts.reduce((count, part) => count + part.minutes, 0);
+  if (total < 1 || parts.length === 0 || parts.some((part) => part.minutes < 1) || sum !== total || parts.length > total)
+    return easyPrescription(Math.max(1, total));
+  return `${total}min. ${parts.map((part) => `${part.minutes} min ${part.label}`).join(' + ')}`;
+}
+
+function bikeAerobic(total: number, easy: string, aerobic: string) {
+  if (total < 18) return easyPrescription(total);
+  const warmup = Math.min(12, Math.max(8, Math.round(total * 0.12)));
+  const cooldown = Math.min(10, Math.max(6, Math.round(total * 0.1)));
+  const main = total - warmup - cooldown;
+  if (main < 6) return easyPrescription(total);
+  return formatParts(total, [
+    { minutes: warmup, label: `${easy} progressive warmup` },
+    { minutes: main, label: aerobic },
+    { minutes: cooldown, label: `${easy} cooldown` },
+  ]);
+}
+
+function prescribeHalf(
+  type: TriathlonSessionType,
+  minutes: number,
+  phase: PhaseIntensity,
+  userParams: UserParams,
+): string | null {
+  const easyBike = userParams.bikeFtp ? 'easy, about 55-68% FTP' : 'easy and conversational';
+  const aerobicBike = userParams.bikeFtp ? 'aerobic, about 65-75% FTP' : 'aerobic and conversational';
+  const thresholdBike = userParams.bikeFtp ? 'controlled threshold at 95-100% FTP' : 'controlled threshold effort, RPE 7, even pacing';
+  const raceBike = userParams.bikeFtp ? 'sustainable 70.3 effort, about 70-80% FTP' : 'sustainable 70.3 effort, controlled not maximal';
+  const hardBike = aggressiveOk(userParams, 'bike');
+  const hardRun = aggressiveOk(userParams, 'run');
+  const hardSwim = aggressiveOk(userParams, 'swim') && String(userParams.swimComfort ?? '').toLowerCase() === 'strong';
+  const css = cleanMetric(userParams.swimPace);
+  const swimRef = css ? `, easier than CSS ${css}` : ', by effort not a made-up pace';
+
+  if (type === 'long_ride') {
+    const specific = (phase === 'build' || phase === 'peak') && hardBike && minutes >= 90;
+    if (!specific) return bikeAerobic(minutes, easyBike, aerobicBike + ', fuel on a steady rhythm');
+    const warmup = 15;
+    const cooldown = 10;
+    const aerobic = minutes - 50;
+    const first = Math.max(15, Math.round(aerobic * 0.65));
+    const second = aerobic - first;
+    if (second < 10) return bikeAerobic(minutes, easyBike, aerobicBike + ', fuel on a steady rhythm');
+    return formatParts(minutes, [
+      { minutes: warmup, label: `${easyBike} progressive warmup` },
+      { minutes: first, label: `${aerobicBike}, take a sip every 15-20 minutes` },
+      { minutes: 10, label: raceBike },
+      { minutes: 5, label: 'easy recovery' },
+      { minutes: 10, label: raceBike },
+      { minutes: second, label: aerobicBike },
+      { minutes: cooldown, label: `${easyBike} cooldown` },
+    ]);
+  }
+  if (type === 'brick_run') {
+    if (minutes < 6) return easyPrescription(minutes);
+    const easy = Math.min(5, minutes - 3);
+    return formatParts(minutes, [
+      { minutes: easy, label: 'easy off the bike, quick cadence' },
+      { minutes: minutes - easy, label: phase === 'peak' && hardRun ? 'settle to a controlled rhythm, not a hard run' : 'settle to an easy rhythm' },
+    ]);
+  }
+  if (type === 'long_run' || type === 'run_easy' || type === 'run_opener') {
+    const steady = type === 'long_run' && (phase === 'build' || phase === 'peak') && hardRun && minutes >= 45;
+    if (minutes < 15) return easyPrescription(minutes);
+    const warmup = Math.min(10, minutes - 8);
+    const cooldown = Math.min(steady ? 5 : 6, minutes - warmup - 6);
+    const main = minutes - warmup - cooldown - (steady ? 12 : 0);
+    if (main < 5) return easyPrescription(minutes);
+    return formatParts(minutes, steady
+      ? [
+          { minutes: warmup, label: 'easy warmup' },
+          { minutes: main, label: 'conversational running' },
+          { minutes: 12, label: 'steady 70.3 effort, controlled and even' },
+          { minutes: cooldown, label: 'easy cooldown' },
+        ]
+      : [
+          { minutes: warmup, label: 'easy warmup' },
+          { minutes: main, label: 'conversational running' },
+          { minutes: cooldown, label: 'easy cooldown' },
+        ]);
+  }
+  if (type === 'run_quality') {
+    if (!hardRun || phase === 'base' || phase === 'recovery' || phase === 'taper' || minutes < 40)
+      return runStrides(minutes);
+    const warmup = 10;
+    const cooldown = 8;
+    let left = minutes - warmup - cooldown;
+    const rep = Math.min(8, Math.max(5, Math.floor(left / 5)));
+    const reps: PrescriptionPart[] = [];
+    while (left >= rep && reps.filter((part) => part.label.startsWith('controlled threshold')).length < 3) {
+      if (reps.length) {
+        if (left < rep + 3) break;
+        reps.push({ minutes: 3, label: 'easy jog recovery' });
+        left -= 3;
+      }
+      reps.push({ minutes: rep, label: 'controlled threshold, even effort' });
+      left -= rep;
+    }
+    return formatParts(minutes, [
+      { minutes: warmup, label: 'easy warmup' },
+      ...(left > 0 ? [{ minutes: left, label: 'easy settle' }] : []),
+      ...reps,
+      { minutes: cooldown, label: 'easy cooldown' },
+    ]);
+  }
+  if (type === 'bike_quality') {
+    if (!hardBike || phase === 'recovery' || phase === 'taper' || minutes < 40)
+      return bikeAerobic(minutes, easyBike, aerobicBike);
+    const warmup = 12;
+    const cooldown = 10;
+    let left = minutes - warmup - cooldown;
+    const rep = Math.min(10, Math.max(6, Math.floor(left / 4)));
+    const reps: PrescriptionPart[] = [];
+    while (left >= rep && reps.filter((part) => part.label === thresholdBike).length < 3) {
+      if (reps.length) {
+        if (left < rep + 3) break;
+        reps.push({ minutes: 3, label: 'easy recovery' });
+        left -= 3;
+      }
+      reps.push({ minutes: rep, label: thresholdBike });
+      left -= rep;
+    }
+    return formatParts(minutes, [
+      { minutes: warmup, label: `${easyBike} progressive warmup` },
+      ...(left > 0 ? [{ minutes: left, label: 'easy settle' }] : []),
+      ...reps,
+      { minutes: cooldown, label: `${easyBike} cooldown` },
+    ]);
+  }
+  if (type === 'bike_endurance' || type === 'bike_opener') return bikeAerobic(minutes, easyBike, aerobicBike);
+  if (type === 'swim_technique') return swimRepeats(minutes, 'drill');
+  if (type === 'swim_endurance') return swimRepeats(minutes, hardSwim && (phase === 'build' || phase === 'peak') ? 'tempo' : 'aerobic', swimRef);
+  if (type === 'swim_race_prep') return swimRepeats(minutes, 'prep', swimRef);
+  if (type === 'strength') {
+    if (minutes < 12) return easyPrescription(minutes);
+    const prep = Math.min(6, minutes - 8);
+    const cooldown = Math.min(5, minutes - prep - 5);
+    return formatParts(minutes, [
+      { minutes: prep, label: 'easy movement prep' },
+      { minutes: minutes - prep - cooldown, label: 'controlled submaximal strength, no grinding' },
+      { minutes: cooldown, label: 'easy mobility cooldown' },
+    ]);
+  }
+  return null;
+}
+
+function runStrides(total: number) {
+  if (total < 20) return easyPrescription(total);
+  const warmup = 8;
+  const cooldown = 5;
+  const block = 8;
+  const main = total - warmup - cooldown - block;
+  if (main < 4) return easyPrescription(total);
+  const parts: PrescriptionPart[] = [
+    { minutes: warmup, label: 'easy warmup' },
+    { minutes: main, label: 'conversational running' },
+  ];
+  for (let i = 0; i < 4; i += 1) {
+    parts.push({ minutes: 1, label: 'relaxed stride, not a test' });
+    parts.push({ minutes: 1, label: 'easy walk or jog recovery' });
+  }
+  parts.push({ minutes: cooldown, label: 'easy cooldown' });
+  return formatParts(total, parts);
+}
+
+function swimRepeats(total: number, kind: 'drill' | 'aerobic' | 'tempo' | 'prep', ref = '') {
+  if (total < 16) return easyPrescription(total);
+  const warmup = Math.min(8, total - 10);
+  const cooldown = Math.min(5, total - warmup - 8);
+  let left = total - warmup - cooldown;
+  const parts: PrescriptionPart[] = [{ minutes: warmup, label: 'easy swim warmup, long relaxed strokes' }];
+  const drills = ['catch-up drill', '6-kick-switch drill', 'sighting drill', 'fingertip-drag drill'];
+  if (kind === 'drill') {
+    let i = 0;
+    while (left >= 3 && i < 6) {
+      parts.push({ minutes: 2, label: drills[i % drills.length] });
+      parts.push({ minutes: 1, label: 'easy swim recovery' });
+      left -= 3;
+      i += 1;
+    }
+  } else if (kind !== 'prep') {
+    const reps = kind === 'tempo' ? 2 : 3;
+    const gaps = reps - 1;
+    if (left >= reps * 4 + gaps) {
+      const work = Math.floor((left - gaps) / reps);
+      let rem = left - gaps - work * reps;
+      for (let i = 0; i < reps; i += 1) {
+        const extra = i === reps - 1 ? rem : 0;
+        rem = i === reps - 1 ? 0 : rem;
+        parts.push({
+          minutes: work + extra,
+          label: (kind === 'tempo' ? 'steady controlled swim repeat, not a race' : 'smooth aerobic swim repeat') + ref,
+        });
+        if (i < reps - 1) parts.push({ minutes: 1, label: 'easy swim recovery' });
+      }
+      left = 0;
+    }
+  }
+  if (left > 0) parts.push({ minutes: left, label: kind === 'prep' ? 'smooth rhythm, no hard efforts' : 'easy swim, reset form if it breaks' });
+  parts.push({ minutes: cooldown, label: 'easy cooldown' });
+  return formatParts(total, parts);
+}
+
+const halfSessionTypes: TriathlonSessionType[] = [
+  'swim_technique', 'swim_endurance', 'swim_race_prep', 'bike_endurance', 'bike_quality', 'long_ride', 'bike_opener',
+  'run_easy', 'run_quality', 'long_run', 'brick_run', 'run_opener', 'strength',
+];
+
+function asHalfSessionType(value: string | undefined): TriathlonSessionType | null {
+  return value && halfSessionTypes.includes(value as TriathlonSessionType) ? (value as TriathlonSessionType) : null;
+}
+
+export function alignHalfPrescriptions(weeks: WeekJson[], userParams: UserParams) {
+  if (raceFamily(userParams.raceType) !== 'half') return weeks;
+  const protectedText = /Finish comfortably|Take breaks as needed|Rebuild consistency|Protect the adjacent|Save energy for the key session|Secondary|commitment/i;
+  for (const week of weeks) {
+    const phase = phaseIntensity(week.phase, week.deload);
+    for (const slots of Object.values(week.days)) {
+      for (const session of slots) {
+        if (typeof session === 'string' || !session.durationMinutes) continue;
+        const type = asHalfSessionType(session.type);
+        if (!type) continue;
+        const blob = `${session.title || ''}\n${session.details || ''}\n${session.coachNote || ''}`;
+        if (/benchmark|calibration/i.test(session.title || '') || protectedText.test(blob)) continue;
+        const owned = /Workout:\s*(\d+)min\. \d+ min /.exec(session.details || '');
+        if (!owned || Number(owned[1]) === session.durationMinutes) continue;
+        const workout = prescribeHalf(type, session.durationMinutes, phase, userParams);
+        if (!workout) continue;
+        const structured = composeSessionDetails({
+          type,
+          family: 'half',
+          durationMinutes: session.durationMinutes,
+          workout,
+          userParams,
+        });
+        const keepNote = !!session.coachNote && !/threshold|tempo|\breps?\b/i.test(session.coachNote);
+        session.purpose = structured.purpose;
+        session.intensity = structured.intensity;
+        session.details = keepNote
+          ? structured.details.replace(/^Coach note:.*$/m, `Coach note: ${session.coachNote}`)
+          : structured.details;
+        if (!keepNote) session.coachNote = structured.coachNote;
+      }
+    }
+  }
+  return weeks;
 }
 function getBikeMidweekDetails(userParams: UserParams, weekMeta: WeekMeta) {
   const phase = phaseIntensity(weekMeta.phase, weekMeta.deload);
@@ -683,7 +958,7 @@ export function buildTriathlonWeekScaffold({
       addSession(days, weekMeta.startDate, new Date(`${raceDate}T00:00:00`).getUTCDay(), makeSession('race_day', 'other', 'Race Day', `Race day for ${userParams.raceType}. Execute the plan: calm swim, controlled bike pacing, steady fueling, and patient run execution.`, userParams, weekMeta, index, totalWeeks, 'anchor'));
     }
 
-    return scheduleAthleteContext({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, userParams);
+    return alignHalfPrescriptions([scheduleAthleteContext({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, userParams)], userParams)[0];
   }
 
   const maintainRhythm = (family === 'half' || family === 'ironman') && numericMaxHours(userParams.maxHours) >= 9 &&
@@ -705,7 +980,9 @@ export function buildTriathlonWeekScaffold({
 
   if (maintainRhythm || shouldIncludeMidweekBike(userParams, phase)) {
     const bikeDay = chooseDay('bike', 4, used);
-    addSession(days, weekMeta.startDate, bikeDay, makeSession(phase === 'build' || phase === 'peak' ? 'bike_quality' : 'bike_endurance', 'bike', phase === 'build' || phase === 'peak' ? (canThreshold(userParams) ? 'Bike Threshold' : 'Bike Tempo') : 'Bike Endurance', getBikeMidweekDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
+    const bikeHard = family === 'half' ? aggressiveOk(userParams, 'bike') : true;
+    const bikeQuality = (phase === 'build' || phase === 'peak') && bikeHard;
+    addSession(days, weekMeta.startDate, bikeDay, makeSession(bikeQuality ? 'bike_quality' : 'bike_endurance', 'bike', !bikeQuality ? 'Bike Endurance' : family === 'half' ? 'Bike Threshold' : (canThreshold(userParams) ? 'Bike Threshold' : 'Bike Tempo'), getBikeMidweekDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
     used.add(bikeDay);
   }
 
@@ -720,7 +997,8 @@ export function buildTriathlonWeekScaffold({
     Object.values(days).filter(slots => slots.length).length < 7 - blocked.size;
   if (roomForRun && (maintainRhythm || shouldIncludeRunQuality(family, phase))) {
     const runQualityDay = chooseDay('run', 3, used);
-    addSession(days, weekMeta.startDate, runQualityDay, makeSession(phase === 'build' || phase === 'peak' ? 'run_quality' : 'run_easy', 'run', phase === 'build' || phase === 'peak' ? 'Run Threshold' : 'Run Easy', getRunQualityDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
+    const runQuality = (phase === 'build' || phase === 'peak') && (family !== 'half' || aggressiveOk(userParams, 'run'));
+    addSession(days, weekMeta.startDate, runQualityDay, makeSession(runQuality ? 'run_quality' : 'run_easy', 'run', runQuality ? 'Run Threshold' : 'Run Easy', getRunQualityDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
     used.add(runQualityDay);
   }
 
@@ -729,7 +1007,7 @@ export function buildTriathlonWeekScaffold({
     addSession(days, weekMeta.startDate, strengthDay, makeSession('strength', 'strength', 'Strength', 'Controlled general strength. Keep it smooth and avoid heavy lower-body fatigue before key bike/run sessions.', userParams, weekMeta, index, totalWeeks, 'optional'));
   }
 
-  return scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60, Boolean(weekMeta.plannedLong)), userParams);
+  return alignHalfPrescriptions([scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60, Boolean(weekMeta.plannedLong)), userParams)], userParams)[0];
 }
 
 export function scaffoldSummary(scaffold: WeekJson | null): string {
