@@ -127,7 +127,7 @@ function weekDates(week: WeekJson): string[] {
 }
 
 async function mirrorAdaptedSessions(args: {
-  supabase: ReturnType<typeof createClient>;
+  supabase: import('@supabase/supabase-js').SupabaseClient;
   userId: string;
   planId: string;
   changes: AdaptationChange[];
