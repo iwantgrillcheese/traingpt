@@ -13,8 +13,14 @@ import { sessionIsComplete } from '@/utils/sessionCompletion';
 //      manual completed_sessions rows, or a Strava activity match via the
 //      same mergeSessionsWithStrava used by the web app.
 //   3. Run the deterministic adaptNextWeek rules engine on next week.
-//   4. Persist: plan JSON, sessions rows (duration/title/details), and a
-//      plan_adaptations row with the diff + plain-language summary.
+//   4. Persist safely:
+//        a. claim plan_adaptations first (unique plan_id+week_index) so retries
+//           cannot double-apply load changes after a partial write;
+//        b. update plan JSON with the existing coachRevision guard;
+//        c. mirror session rows with hard error checks;
+//        d. if the claim succeeded but plan save failed, release the claim so a
+//           later run can recover; if plan save succeeded, keep the claim so a
+//           retry never re-adapts the same week (session mirror may resume).
 //
 // Testing: ?dry=1 computes and returns everything without writing;
 // ?user=<uuid> restricts the run to one user.
@@ -23,7 +29,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 import mergeSessionsWithStrava from '@/utils/mergeSessionWithStrava';
-import { adaptNextWeek, countShortSessions, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
+import { adaptNextWeek, countShortSessions, type AdaptationChange, type AdaptationInputs, type StructuredPlanSession } from '@/utils/adaptNextWeek';
 import type { GeneratedPlan, WeekJson } from '@/types/plan';
 
 export const runtime = 'nodejs';
@@ -48,15 +54,36 @@ type DbSessionRow = {
   raw: any;
 };
 
-function isAuthorizedCronRequest(req: NextRequest) {
+type CronAuthResult =
+  | { ok: true }
+  | { ok: false; status: 401 | 503; error: string };
+
+/** Fail closed: missing or invalid credentials never authorize a live run. */
+function authorizeCronRequest(req: NextRequest): CronAuthResult {
   const cronSecret = process.env.CRON_SECRET?.trim();
-  if (!cronSecret) return true;
+  if (!cronSecret) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'CRON_SECRET is not configured',
+    };
+  }
 
   const authHeader = req.headers.get('authorization') ?? '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   const querySecret = req.nextUrl.searchParams.get('secret') ?? '';
 
-  return bearerToken === cronSecret || querySecret === cronSecret;
+  if (bearerToken === cronSecret || querySecret === cronSecret) {
+    return { ok: true };
+  }
+
+  return { ok: false, status: 401, error: 'Unauthorized' };
+}
+
+function isUniqueViolation(error: { code?: string; message?: string } | null | undefined) {
+  if (!error) return false;
+  if (error.code === '23505') return true;
+  return /duplicate key|unique constraint/i.test(String(error.message ?? ''));
 }
 
 /** Monday (ISO date) of the week containing "now" in the reference timezone. */
@@ -99,9 +126,83 @@ function weekDates(week: WeekJson): string[] {
   return Array.from({ length: 7 }, (_, index) => addDaysISO(start, index));
 }
 
+async function mirrorAdaptedSessions(args: {
+  supabase: ReturnType<typeof createClient>;
+  userId: string;
+  planId: string;
+  changes: AdaptationChange[];
+  adaptedWeek: WeekJson;
+}) {
+  const { supabase, userId, planId, changes, adaptedWeek } = args;
+
+  for (const change of changes) {
+    const originalTitle = change.change === 'downgraded_intensity' ? change.from : change.title;
+
+    const { data: rows, error: selectError } = await supabase
+      .from('sessions')
+      .select('id, title')
+      .eq('user_id', userId)
+      .eq('plan_id', planId)
+      .eq('date', change.date)
+      .eq('sport', change.sport.toLowerCase());
+
+    if (selectError) throw selectError;
+
+    const candidates = Array.isArray(rows) ? rows : [];
+    const target =
+      candidates.length === 1
+        ? candidates[0]
+        : candidates.find(
+            (row) => String(row.title ?? '').trim().toLowerCase() === originalTitle.trim().toLowerCase()
+          );
+
+    if (!target?.id) {
+      throw new Error(
+        `adapt-week could not locate session row for ${change.date} ${change.sport} (${originalTitle})`
+      );
+    }
+
+    const adaptedItems = (adaptedWeek.days?.[change.date] ?? []) as StructuredPlanSession[];
+    const sportKey = change.sport.toLowerCase();
+    const titleKeys = [change.title, change.to, change.from]
+      .map((value) => String(value ?? '').trim().toLowerCase())
+      .filter(Boolean);
+    const sameSport = adaptedItems.filter(
+      (item) => String(item?.sport ?? '').toLowerCase() === sportKey
+    );
+    // A reduced/capped change may keep the pre-downgrade title while the week
+    // JSON already carries the post-downgrade title for the same session.
+    const adaptedSession =
+      sameSport.find((item) => titleKeys.includes(String(item?.title ?? '').trim().toLowerCase())) ??
+      (sameSport.length === 1 ? sameSport[0] : undefined);
+
+    if (!adaptedSession) {
+      throw new Error(
+        `adapt-week could not locate adapted session payload for ${change.date} ${change.sport} (${change.title})`
+      );
+    }
+
+    const { error: updateError } = await supabase
+      .from('sessions')
+      .update({
+        title: String(adaptedSession.title ?? change.title),
+        session_title: String(adaptedSession.title ?? change.title),
+        duration:
+          typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
+        details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
+        ...(change.change === 'downgraded_intensity' ? { structured_workout: null } : {}),
+        raw: adaptedSession,
+      })
+      .eq('id', target.id);
+
+    if (updateError) throw updateError;
+  }
+}
+
 export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  const auth = authorizeCronRequest(req);
+  if (!auth.ok) {
+    return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -177,9 +278,28 @@ export async function GET(req: NextRequest) {
       }
 
       const nextWeek = weeks[nextIndex];
-      const { data: existingAdaptation, error: existingError } = await supabase.from('plan_adaptations').select('plan_id').eq('plan_id', planRow.id).eq('week_index', nextIndex).maybeSingle();
+      const { data: existingAdaptation, error: existingError } = await supabase
+        .from('plan_adaptations')
+        .select('plan_id, changes')
+        .eq('plan_id', planRow.id)
+        .eq('week_index', nextIndex)
+        .maybeSingle();
       if (existingError) throw existingError;
-      if (existingAdaptation) { skipped += 1; continue; }
+      if (existingAdaptation) {
+        // Claim already exists: never re-run the rules engine. Resume session
+        // mirroring from the current plan week when prior writes were partial.
+        if (!dryRun && Array.isArray(existingAdaptation.changes) && existingAdaptation.changes.length) {
+          await mirrorAdaptedSessions({
+            supabase,
+            userId: planRow.user_id,
+            planId: planRow.id,
+            changes: existingAdaptation.changes as AdaptationChange[],
+            adaptedWeek: nextWeek,
+          });
+        }
+        skipped += 1;
+        continue;
+      }
 
       // ---- Gather what actually happened in the ended week ----
       const [{ data: sessionRows, error: sessionError }, { data: completedRows, error: completedError }, { data: stravaRows, error: stravaError }] = await Promise.all([
@@ -261,98 +381,88 @@ export async function GET(req: NextRequest) {
 
       if (dryRun) continue;
 
-      // ---- Persist ----
-      if (changes.length) {
-        weeks[nextIndex] = adaptedWeek;
-        plan.weeks = weeks;
+      // ---- Persist (claim → plan → sessions) ----
+      const weekStart = addDaysISO(endedWeekStart, 7);
+      const claimPayload = {
+        user_id: planRow.user_id,
+        plan_id: planRow.id,
+        week_index: nextIndex,
+        week_start: weekStart,
+        compliance: Math.round(complianceRatio * 100),
+        changes,
+        summary,
+      };
 
-        if (plan.days && typeof plan.days === 'object') {
-          for (const [date, items] of Object.entries(adaptedWeek.days ?? {})) {
-            (plan.days as Record<string, unknown[]>)[date] = items as unknown[];
-          }
+      const { error: claimError } = await supabase.from('plan_adaptations').insert(claimPayload);
+      if (claimError) {
+        if (isUniqueViolation(claimError)) {
+          // Lost the race to another worker; never re-apply rules for this week.
+          skipped += 1;
+          continue;
         }
-
-        const save = supabase
-          .from('plans')
-          .update({ plan })
-          .eq('id', planRow.id)
-          .eq('user_id', planRow.user_id);
-
-        const revision = plan.metadata?.coachRevision;
-        const { data: saved, error: planSaveError } = await (typeof revision === 'string'
-          ? save.eq('plan->metadata->>coachRevision', revision)
-          : save.is('plan->metadata->>coachRevision', null)).select('id').maybeSingle();
-        if (planSaveError) throw planSaveError;
-        if (!saved) { skipped += 1; continue; }
-
-        // Mirror onto sessions rows: match by date + sport, disambiguate by
-        // pre-adaptation title (changes carry from/to titles).
-        for (const change of changes) {
-          const originalTitle = change.change === 'downgraded_intensity' ? change.from : change.title;
-
-          const { data: rows } = await supabase
-            .from('sessions')
-            .select('id, title')
-            .eq('user_id', planRow.user_id)
-            .eq('plan_id', planRow.id)
-            .eq('date', change.date)
-            .eq('sport', change.sport.toLowerCase());
-
-          const candidates = Array.isArray(rows) ? rows : [];
-          const target =
-            candidates.length === 1
-              ? candidates[0]
-              : candidates.find(
-                  (row) => String(row.title ?? '').trim().toLowerCase() === originalTitle.trim().toLowerCase()
-                );
-
-          if (!target?.id) continue;
-
-          // Pull the adapted session back out of the adapted week for details/duration.
-          const adaptedItems = (adaptedWeek.days?.[change.date] ?? []) as StructuredPlanSession[];
-          const adaptedSession = adaptedItems.find(
-            (item) =>
-              String(item?.sport ?? '').toLowerCase() === change.sport.toLowerCase() &&
-              String(item?.title ?? '').trim().toLowerCase() === change.title.trim().toLowerCase()
-          );
-
-          if (!adaptedSession) continue;
-
-          await supabase
-            .from('sessions')
-            .update({
-              title: String(adaptedSession.title ?? change.title),
-              session_title: String(adaptedSession.title ?? change.title),
-              duration:
-                typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
-              details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
-              ...(change.change === 'downgraded_intensity' ? { structured_workout: null } : {}),
-              raw: adaptedSession,
-            })
-            .eq('id', target.id);
-        }
-
-        adapted += 1;
-      } else {
-        unchanged += 1;
+        throw claimError;
       }
 
-      // Always record the adaptation (even "no changes") so the weekly email
-      // has a personalized coach line for every athlete.
-      const { error: adaptationSaveError } = await supabase.from('plan_adaptations').upsert(
-        {
-          user_id: planRow.user_id,
-          plan_id: planRow.id,
-          week_index: nextIndex,
-          week_start: addDaysISO(endedWeekStart, 7),
-          compliance: Math.round(complianceRatio * 100),
-          changes,
-          summary,
-        },
-        { onConflict: 'plan_id,week_index' }
-      );
+      let planSaved = false;
+      try {
+        if (changes.length) {
+          weeks[nextIndex] = adaptedWeek;
+          plan.weeks = weeks;
 
-      if (adaptationSaveError) throw adaptationSaveError;
+          if (plan.days && typeof plan.days === 'object') {
+            for (const [date, items] of Object.entries(adaptedWeek.days ?? {})) {
+              (plan.days as Record<string, unknown[]>)[date] = items as unknown[];
+            }
+          }
+
+          const save = supabase
+            .from('plans')
+            .update({ plan })
+            .eq('id', planRow.id)
+            .eq('user_id', planRow.user_id);
+
+          const revision = plan.metadata?.coachRevision;
+          const { data: saved, error: planSaveError } = await (typeof revision === 'string'
+            ? save.eq('plan->metadata->>coachRevision', revision)
+            : save.is('plan->metadata->>coachRevision', null)).select('id').maybeSingle();
+          if (planSaveError) throw planSaveError;
+          if (!saved) {
+            // Concurrent coach edit won; release claim so a later run can retry.
+            await supabase
+              .from('plan_adaptations')
+              .delete()
+              .eq('plan_id', planRow.id)
+              .eq('week_index', nextIndex);
+            skipped += 1;
+            continue;
+          }
+          planSaved = true;
+
+          await mirrorAdaptedSessions({
+            supabase,
+            userId: planRow.user_id,
+            planId: planRow.id,
+            changes,
+            adaptedWeek,
+          });
+
+          adapted += 1;
+        } else {
+          unchanged += 1;
+        }
+      } catch (persistError) {
+        if (!planSaved) {
+          // No plan mutation landed; release the claim so retry is safe.
+          await supabase
+            .from('plan_adaptations')
+            .delete()
+            .eq('plan_id', planRow.id)
+            .eq('week_index', nextIndex);
+        }
+        // If planSaved, keep the claim to prevent double adaptation; the next
+        // run resumes session mirroring from the existing claim/plan week.
+        throw persistError;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[adapt-week] failed for plan ${planRow.id}:`, error);
