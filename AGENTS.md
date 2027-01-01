@@ -140,6 +140,7 @@ Not:
 athlete data
 → giant prompt
 → hope GPT produces a good plan
+```
 
 Plan generation
 Plan generation is one of the most important systems in Brick.
@@ -491,3 +492,48 @@ At the end of a task provide:
 Most important rule
 Brick earns trust when the product does what it told the athlete it would do.
 Prefer a smaller feature that is deterministic and reliable over a more impressive feature that sometimes lies.
+
+## Persistent engineering organization
+
+The founder authorized seven project-level OpenCode roles in `.opencode/agents/`.
+Use `engineering-manager` as the primary coordinator and the six specialists as
+subagents. Follow the public [agent workflow](docs/agent-workflow.md) for safe
+collaboration boundaries.
+
+- GitHub issues and pull requests are the shared coordination record. Check current
+  branches, worktrees, active sessions, issues and PRs before assigning work.
+- PR #170 (`v3/training-engine`) implementation and regression tests are owned by
+  the OpenCode Engineering Manager following disablement of the external Codex
+  automation. Grok Build's existing independent review remains separate. Check for
+  in-flight work before any change; do not push to or duplicate another owner's work.
+- Confidential organizational procedures, ownership ledgers, internal backlog,
+  decisions and executive briefings live only in the private
+  `iwantgrillcheese/traingpt-operations` repository. Never copy them to public issues,
+  public files or public reports.
+- Use isolated worktrees for concurrent implementation, with one owner per task.
+  Subagent sessions do not automatically isolate files.
+- Require independent QA and review for substantive changes. Reviewers report
+  findings rather than editing the author's implementation.
+- Do not deploy, merge, publish, change production data, or incur new paid services
+  without explicit founder approval. Paid model usage needs an approved budget.
+- Before delegation, verify provider access and data handling. The founder has
+  approved normal use of the existing ChatGPT allowance and existing credits for
+  Backend, Frontend, QA, Code Reviewer and SEO on their configured routes; do not
+  independently prove subscription entitlement before each delegation. Grok
+  Research Scientist remains approval-gated. Do not purchase credits, enable
+  automatic reload, configure paid API fallback or connect new paid services.
+  Never send
+  confidential repository material, athlete records or credentials to an unapproved
+  provider. Free pricing does not establish acceptable privacy settings.
+- Reuse existing evidence, avoid duplicate investigations, report blockers, and stop
+  when the assignment is complete. Approved scheduled briefings and review windows
+  operate under the private operations policy; respect per-run limits, approval gates
+  and duplicate-run prevention. Do not start other recurring work automatically.
+
+Public shared knowledge: [product vision](docs/product-vision.md),
+[architecture](docs/architecture.md), [training philosophy](docs/training-philosophy.md),
+and [engineering standards](docs/engineering-standards.md). Internal backlog,
+ownership, executive reporting and decisions are maintained only in the private
+`iwantgrillcheese/traingpt-operations` repository.
+Existing coaching documents remain authoritative for their explicitly stated scope;
+proposals and historical audit findings are not proof of current production behavior.
