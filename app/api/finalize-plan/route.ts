@@ -1,5 +1,6 @@
 import {athleteRecord,paths,planBuild,supportMinutes,transitionMinutes,progress,design,critique} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
+import { constrainedPlanOffer, raceBuildGaps } from '@/utils/constrainedPlan';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest} from '@/utils/planAssessment';
 import {calibrate} from '@/utils/calibration';
@@ -336,8 +337,9 @@ export async function POST(req: Request) {
     });
 
     const v2=body.engine==='v2';
+    const useStravaHistory = body.useStravaHistory === true;
     const all:StravaHistoryRow[]=[];
-    if(v2 && body.useStravaHistory===true){
+    if(v2 && useStravaHistory){
       for(let offset=0; ;offset+=500){
         const {data,error}=await supabase.from('strava_activities')
           .select('sport_type,moving_time,distance,start_date,average_heartrate,average_watts')
@@ -350,7 +352,8 @@ export async function POST(req: Request) {
       }
     }
     const stravaSinceISO = new Date(Date.now() - 365 * 86_400_000).toISOString();
-    const { data: stravaRowsRaw, error: stravaRowsError } = v2 ? {data:all.filter(r=>r.start_date&&r.start_date>=stravaSinceISO),error:null} : body.useStravaHistory === false ? { data: [], error: null } : await supabase
+    const { data: stravaRowsRaw, error: stravaRowsError } = !useStravaHistory ? { data: [], error: null }
+      : v2 ? {data:all.filter(r=>r.start_date&&r.start_date>=stravaSinceISO),error:null} : await supabase
       .from("strava_activities")
       .select("sport_type,moving_time,distance,start_date,average_heartrate,max_heartrate,weighted_average_watts,average_watts,average_speed")
       .eq("user_id", userId)
@@ -582,16 +585,18 @@ export async function POST(req: Request) {
     // Check actual calendar rows after scaling, calibration and conversion.
     // A taper-only window is not a full race build. Never count the race or a
     // later secondary event as evidence of preparation for the primary race.
+    if (checked.ok) assertAthleteContextHonored(planForStorage.weeks, userParams);
+    let constrainedAccepted = false;
     if (normalizedPlanType === 'triathlon' && primaryWeeks >= 10 &&
         ['half','ironman'].includes(raceFamilyForValidation(userParams.raceType))) {
       const floors = expectedPeakFloors(userParams);
-      const gaps = (['bike','run'] as const).flatMap(sport=>{
-        const title = sport==='bike'?'Long Ride':'Long Run';
-        const target = sport==='bike'?floors.longRide:floors.longRun;
-        const peak = Math.max(0,...sessions.filter(s=>s.date < raceDate && s.title===title).map(s=>Number(s.duration)||0));
-        return peak<target ? [{sport,title,peak,target}] : [];
-      });
+      const gaps = raceBuildGaps(sessions, userParams.raceDate, floors);
       if (gaps.length) {
+        const offer = constrainedPlanOffer({
+          userId, params: userParams, startDate: startDateISO, v2, gaps,
+          coachingReview: body.coachingReview,
+          useStravaHistory,
+        }, sessions, checked, body.acceptConstrainedPlanToken);
         // Only project the load envelope. A different event still needs a new
         // schedule, availability checks and independent review before saving.
         let projectedWeeks: number | undefined;
@@ -618,21 +623,25 @@ export async function POST(req: Request) {
         const estimate = projectedWeeks
           ? ' At your current starting point, the progression needs roughly '+projectedWeeks+' weeks instead of '+primaryWeeks+' to reach both targets.'
           : ' Review your training availability and race timeline.';
-        return NextResponse.json({
-          ok:false,code:'RACE_BUILD_GAP',gaps,projectedWeeks,
+        if (!offer?.accepted) return NextResponse.json({
+          ok:false,code:'RACE_BUILD_GAP',gaps,projectedWeeks,constrainedPlanToken:offer?.token,
           error:gaps.map(g=>g.title+' peaks at '+g.peak+' min (plan target '+g.target+' min).').join(' ')+estimate+
             ' Check for missing recent training. Your plan is unchanged.'
         },{status:422});
+        constrainedAccepted = true;
+        planForStorage.metadata = { ...planForStorage.metadata,
+          constrainedPlan: { accepted: true, gaps, projectedWeeks } };
       }
     }
 
     // Surface concrete peak gaps before a score driven by repeated warnings.
     if (!checked.ok) return qualityFailure();
-    assertAthleteContextHonored(planForStorage.weeks, userParams);
-    if(v2){
+    if(v2 || constrainedAccepted){
       try {
-        const review=await critique(userParams,planForStorage.weeks,record,route);
-        if(!review.approved)return NextResponse.json({ok:false,code:'COACH_REVIEW',error:review.summary+' Your plan is unchanged.'},{status:422});
+        // Legacy generation only loads the shared recent rows, not V2's full history or paths.
+        const reviewRecord = v2 ? record : athleteRecord(stravaHistoryRows, Date.now());
+        const review = await critique(userParams, planForStorage.weeks, reviewRecord, v2 ? route : undefined);
+        if(review.approved !== true)return NextResponse.json({ok:false,code:'COACH_REVIEW',error:review.summary+' Your plan is unchanged.'},{status:422});
         planForStorage.metadata={...planForStorage.metadata,review};
       }catch{return NextResponse.json({ok:false,error:'The independent plan check could not finish. Your schedule is unchanged. Please retry.'},{status:503});}
     }
