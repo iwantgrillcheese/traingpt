@@ -239,6 +239,58 @@ function routeClock(t) {
   return instant => { now = Date.parse(instant); };
 }
 
+test('Sunday start preserves an elapsed opening week without moving work or skipping later validation', async t => {
+  const setClock = routeClock(t);
+  for (const constraints of [{restDay:'Sunday'}, {unavailableDays:['Sunday']},
+    {planType:'triathlon',restDay:'Sunday',preferredLongRunDay:'Friday'}]) {
+    const options = {raceDate:'2027-04-03',preferredLongRunDay:'Saturday',...constraints};
+    setClock('2026-12-28T12:00:00Z');
+    const full = await finalize(options);
+    assert.equal(full.response.status,200,full.payload.error);
+    setClock('2027-01-03T12:00:00Z');
+    const result = await finalize(options);
+    assert.equal(result.response.status,200,result.payload.error);
+    const {p_plan:plan,p_sessions:rows} = result.calls[0].args;
+    assert.equal(plan.weeks[0].startDate,'2026-12-28');
+    assert.equal(Object.values(plan.weeks[0].days).flat().length,0);
+    assert.deepEqual(result.payload.plan,JSON.parse(JSON.stringify(plan)));
+    const meta = w => [w.label,w.startDate,w.phase,w.deload];
+    assert.deepEqual(Array.from(plan.weeks,meta),full.payload.plan.weeks.map(meta));
+    const workload = s => [s.date,s.sport,s.duration];
+    const original = full.calls[0].args.p_sessions;
+    assert.ok(original.length > rows.length);
+    assert.deepEqual(Array.from(rows,workload),Array.from(original.filter(s=>s.date>'2027-01-03'),workload));
+    const opening = {eligibleFrom:'2027-01-03',beforeTrim:full.payload.plan.weeks[0].days};
+    const check = (context, weeks=plan.weeks) => validator.validateGeneratedPlan({
+      plan:{...plan,weeks},userParams:plan.params,expectedWeeks:14,opening:context,
+    });
+    assert.ok(check(opening).ok);
+    assert.equal(check(opening).score,result.payload.validationScore);
+    assert.equal(check().stats.emptyWeeks,1);
+    assert.equal(check({...opening,beforeTrim:plan.weeks[0].days}).stats.emptyWeeks,1);
+    assert.equal(check({...opening,beforeTrim:{...opening.beforeTrim,'2027-01-03':[{title:'Run',durationMinutes:30}]}}).stats.emptyWeeks,1);
+    assert.equal(check({...opening,eligibleFrom:'2027-01-04'}).stats.emptyWeeks,1);
+    assert.equal(check({...opening,beforeTrim:{...opening.beforeTrim,bad:[{title:'Run'}]}}).stats.emptyWeeks,1);
+    const empty = w => ({...w,days:Object.fromEntries(Object.keys(w.days).map(d=>[d,[]]))});
+    assert.equal(check(opening,plan.weeks.map((w,i)=>i===1?empty(w):w)).stats.emptyWeeks,1);
+    assert.ok(check(opening,plan.weeks.map(empty)).errors.includes('Plan produced zero training sessions.'));
+  }
+});
+
+test('Sunday keeps current training and a future race; same-day race still fails assessment', async t => {
+  routeClock(t)('2027-01-03T12:00:00Z');
+  const today = await finalize({raceDate:'2027-01-03'});
+  assert.equal(today.response.status,422);
+  assert.equal(today.payload.code,'REVIEW_REQUIRED');
+  assert.equal(today.calls.length,0);
+  const result = await finalize({raceDate:'2027-04-04'});
+  assert.equal(result.response.status,200,result.payload.error);
+  const rows = result.calls[0].args.p_sessions;
+  assert.ok(rows.some(s=>s.date==='2027-01-03' && s.duration>0));
+  assert.ok(rows.some(s=>s.date==='2027-04-04' && s.raw.type==='race_day'));
+  assert.ok(rows.every(s=>s.date>='2027-01-03'));
+});
+
 test('V2 long-course capacity distinguishes missing minutes, confirmed zero and shared history', async t => {
   routeClock(t)('2027-01-01T12:00:00Z');
   const block = {focus:'balanced',objective:'Build durability'};
@@ -645,7 +697,9 @@ test('14-week intermediate 70.3 distinguishes unknown, limited and supported ret
  assert.ok(supported.calls[0].args.p_sessions.some(s=>s.title==='Long Ride'&&s.duration>=150));
 });
 
-test('V2 builds a 14 week return from confirmed capacity and independently checks saved durations',async()=>{
+test('V2 builds a 14 week return from confirmed capacity and independently checks saved durations',async t=>{
+ const monday = new Date('2027-01-04T12:00:00Z');
+ routeClock(t)(monday.toISOString());
  const seen=[];
  let approved=true;
  const block={focus:'balanced',objective:'Build durability'};
@@ -653,7 +707,7 @@ test('V2 builds a 14 week return from confirmed capacity and independently check
   seen.push(JSON.parse(request.input));
   return {output_text:JSON.stringify(request.instructions.includes('Independently')?{approved,summary:'Check recent loads'}:{base:block,build:block,peak:block,assessment:'Returning',reason:'Recent break',pace:'standard'})};
  };
- const options={agent,metrics:{engine:'v2',useStravaHistory:true},activities:[10,200,300,430].map(age=>({sport_type:'Ride',moving_time:age===10?3600:10800,start_date:iso(addDays(new Date(),-age))})),planType:'triathlon',maxHours:9,raceType:'Half Ironman (70.3)',raceDate:iso(addDays(addWeeks(start,13),6)),coachingReview:{safety:'clear',levels:{run:'returning',bike:'returning'},minutes:{bike:'120',run:'90',swim:'60'},longest:{bike:'60',run:'35'}}};
+ const options={agent,metrics:{engine:'v2',useStravaHistory:true},activities:[10,200,300,430].map(age=>({sport_type:'Ride',moving_time:age===10?3600:10800,start_date:iso(addDays(monday,-age))})),planType:'triathlon',maxHours:9,raceType:'Half Ironman (70.3)',raceDate:iso(addDays(addWeeks(monday,13),6)),coachingReview:{safety:'clear',levels:{run:'returning',bike:'returning'},minutes:{bike:'120',run:'90',swim:'60'},longest:{bike:'60',run:'35'}}};
  const result=await finalize(options);
  assert.equal(result.response.status,200,result.payload.error);
  assert.equal(seen[0].record.bike.lifetime.sessions,4);

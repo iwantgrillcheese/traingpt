@@ -375,10 +375,13 @@ export function validateGeneratedPlan({
   plan,
   expectedWeeks,
   userParams,
+  opening,
 }: {
   plan: GeneratedPlan;
   expectedWeeks?: number;
   userParams: UserParams;
+  // Server-only evidence captured immediately before trimming the delivered calendar.
+  opening?: { eligibleFrom: string; beforeTrim: WeekJson['days'] };
 }): PlanValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -531,8 +534,19 @@ export function validateGeneratedPlan({
     }
 
     if (weekSessionCount === 0 && !isRaceWeek(week, userParams.raceDate)) {
-      emptyWeeks += 1;
-      errors.push(`${label} has no training sessions.`);
+      const elapsedOpening = weekIndex === 0 && opening &&
+        week.startDate === canonicalDates[0] && dayNameFromISO(week.startDate) === 'Monday' &&
+        canonicalDates.indexOf(opening.eligibleFrom) > 0 &&
+        [opening.beforeTrim, week.days].every(calendar =>
+          Object.keys(calendar).length === 7 && canonicalDates.every(date => Array.isArray(calendar[date]))) &&
+        canonicalDates.every(date => week.days[date].length === 0 &&
+          (date < opening.eligibleFrom || opening.beforeTrim[date].length === 0)) &&
+        canonicalDates.some(date => date < opening.eligibleFrom &&
+          opening.beforeTrim[date].some(item => isTrainingSession(item) && (sessionMinutes(item) ?? 0) > 0));
+      if (!elapsedOpening) {
+        emptyWeeks += 1;
+        errors.push(`${label} has no training sessions.`);
+      }
     }
 
     if (!skipLongSessionChecks) {

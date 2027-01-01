@@ -567,13 +567,14 @@ export async function POST(req: Request) {
     applySessionTargets(planForStorage.weeks,userParams,stravaHistoryRows,Date.now());
     // Keep Monday-based scaffolding and full-week limits through repair and
     // calibration. Discard elapsed slots without refilling the freed budget.
+    const opening = {eligibleFrom:todayISO, beforeTrim:{...planForStorage.weeks[0]?.days}};
     for (const week of planForStorage.weeks) {
       for (const date of Object.keys(week.days)) {
         if (date < todayISO) week.days[date] = [];
       }
     }
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
-    const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
+    const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams,opening});
     function qualityFailure() {
       const issues = [...checked.errors, ...checked.warnings];
       const missing = issues.filter(issue => issue.includes('missing Brick Run on long ride day')).length;

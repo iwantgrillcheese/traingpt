@@ -1,6 +1,7 @@
 // node --experimental-vm-modules --experimental-strip-types --test scripts/constrained-plan.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { load } from './helpers/load-ts.mjs';
 import { constrainedPlanOffer, raceBuildGaps } from '../utils/constrainedPlan.ts';
 
@@ -62,10 +63,18 @@ const calendar = {
   format: d => d.toLocaleDateString('en-US', { weekday: 'long' }),
 };
 
-test('legacy and V2 offers require matching acceptance and independent approval before atomic save', async () => {
+test('legacy and V2 offers require matching acceptance and independent approval before atomic save', async t => {
+  const now = Date.parse('2027-01-04T12:00:00Z');
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const createContext = vm.createContext;
+  t.mock.method(vm, 'createContext', globals => createContext({...globals,Date:Clock}));
   const writes = [], reviews = [];
   let verdict = false;
   let regeneration, historyReads = 0, emptyHistory = false;
+  let budgetRows;
   const assessment = await load('utils/planAssessment.ts');
   const query = {
     select() { return this; }, eq(key, value) { assert.equal(key, 'user_id'); assert.equal(value, 'one'); return this; },
@@ -74,17 +83,22 @@ test('legacy and V2 offers require matching acceptance and independent approval 
       historyReads++;
       if (emptyHistory) return { data: [] };
       return { data: [{ sport_type: 'Ride', moving_time: 3600, distance: 20000,
-        start_date: new Date(Date.now() - 86400000).toISOString() }] };
+        start_date: new Date(now - 86400000).toISOString() }] };
     },
   };
   const route = await load('app/api/finalize-plan/route.ts', {
+    '@/utils/constrainedPlan': {raceBuildGaps, constrainedPlanOffer(...args) {
+      budgetRows = args[1];
+      return constrainedPlanOffer(...args);
+    }},
     'date-fns': calendar,
     'next/server': { NextResponse: { json: Response.json } },
     '@/utils/requestCoachStrategy': { requestCoachStrategy: async () => null },
     '@/utils/planAssessment': { ...assessment, applyBaseline(weeks, ...args) {
       const changes = assessment.applyBaseline(weeks, ...args);
       // Simulate a different generation with identical athlete inputs.
-      regeneration?.(weeks.flatMap(w => Object.values(w.days).flat()));
+      regeneration?.(weeks.flatMap(w => Object.entries(w.days)
+        .filter(([date]) => date >= iso(new Date(now))).flatMap(([,slots]) => slots)));
       return changes;
     } },
     '@/lib/supabase/server': {
@@ -110,7 +124,7 @@ test('legacy and V2 offers require matching acceptance and independent approval 
       } };
     } },
   });
-  const body = { ...params, maxHours: 9, raceDate: iso(addDays(monday(new Date()), 97)),
+  const body = { ...params, maxHours: 9, raceDate: iso(addDays(monday(new Date(now)), 97)),
     clientUserId: 'one', useStravaHistory: false, planType: 'triathlon', experience: 'Intermediate',
     restDay: 'Monday', twoADaysAllowed: true, coachingReview: { safety: 'clear',
       levels: { bike: 'returning', run: 'returning' }, minutes: { bike: '30', run: '20' } } };
@@ -133,8 +147,16 @@ test('legacy and V2 offers require matching acceptance and independent approval 
   const changed = await post(token, 422);
   assert.notDeepEqual(changed.gaps, offer.gaps);
   assert.ok(changed.constrainedPlanToken && changed.constrainedPlanToken !== token);
-  regeneration = slots => { slots.find(s => s.sport === 'swim').durationMinutes = 600; };
-  assert.equal((await post(token, 422)).constrainedPlanToken, undefined);
+  let oversized;
+  regeneration = slots => {
+    oversized = slots.find(s => s.sport === 'swim');
+    oversized.durationMinutes = 600;
+  };
+  const overBudget = await post(token, 422);
+  assert.ok(oversized.durationMinutes > body.maxHours * 60);
+  assert.ok(budgetRows.some(s => s.sport === 'swim' && s.date >= iso(new Date(now)) && s.duration === 600));
+  assert.deepEqual(overBudget.gaps,offer.gaps);
+  assert.equal(overBudget.constrainedPlanToken, undefined);
   regeneration = undefined;
   assert.equal(reviews.length, 0);
   assert.equal((await post(token, 422)).code, 'COACH_REVIEW');
