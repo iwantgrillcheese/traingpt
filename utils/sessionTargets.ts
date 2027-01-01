@@ -1,5 +1,5 @@
 import type { UserParams, WeekJson } from '../types/plan';
-import { clock } from '../mobile/src/utils/fitness.ts';
+import { calculate, clock } from '../mobile/src/utils/fitness.ts';
 
 type Row = {
   start_date: string | null;
@@ -42,8 +42,77 @@ function observed(rows: Row[], now: number, unit: string) {
   };
 }
 
+const numericTarget = /\d\s*W\b|\d\s*\/\s*(km|mi|100\s*m)\b|\bCSS(?: reference)?\s+\d+:\d\d\b/i;
+const baselineCue = ' Conversational throughout. Take breaks as needed.';
+
+// Match the two scaffold templates, not arbitrary workout ranges. Triathlon
+// repeats the easy target in Workout and may prescribe a separate steady finish.
+function scaffoldPace(prior: string, details: string, unit: string, at: (delta: number) => string) {
+  const running = /^Approximately \d+:\d\d–\d+:\d\d\/(?:mi|km)(; conversational RPE 2–3\/10 takes priority over pace\.)$/.exec(prior);
+  if (running) return { intensity: `Approximately ${at(75)}–${at(115)}/${unit}${running[1]}`, details };
+  const tri = /^(\d+):(\d\d)\/(km|mi)-(\d+):(\d\d)\/\3$/.exec(prior);
+  if (!tri) return;
+  const width = (+tri[4] - +tri[1]) * 60 + +tri[5] - +tri[2];
+  if (width !== (tri[3] === 'km' ? 24 : 40)) return;
+  const range = (low: number, high: number) => `${at(low)}/${unit}-${at(high)}/${unit}`;
+  const intensity = range(75, 115);
+  return {
+    intensity,
+    details: details.replace(/^Workout:.*$/im, line => line.replace(prior, intensity)
+      .replace(/(only progress toward |steady 70\.3 effort \()\d+:\d\d\/(?:km|mi)-\d+:\d\d\/(?:km|mi)/,
+        (_, cue) => cue + range(35, 65))),
+  };
+}
+
+function scaffoldPower(prior: string, details: string, ftp: number) {
+  if (!/^\d+-\d+W \(65-75% FTP\)$/.test(prior)) return;
+  const range = (low: number, high: number) =>
+    `${Math.round(ftp * (low / 100))}-${Math.round(ftp * (high / 100))}W (${low}-${high}% FTP)`;
+  return {
+    intensity: range(65, 75),
+    // Recovery and race-effort segments have their own percentages.
+    details: details.replace(/^Workout:.*$/im, line =>
+      line.replace(/Target \d+-\d+W \((\d+)-(\d+)% FTP\)\./g, (_, lo, hi) => `Target ${range(+lo, +hi)}.`)),
+  };
+}
+
+function scaffoldSwim(prior: string, details: string, css: string) {
+  const match = /^(?:Technique-first; CSS |Aerobic repeats guided by CSS )(\d+:\d\d(?:\s*\/\s*100\s*m)?)(?: is a reference, not the goal)?\.$/i.exec(prior);
+  if (!match) return;
+  return {
+    intensity: prior.replace(match[1], css),
+    details: details.replace(`Use CSS/threshold ${match[1]} only as a guide`, `Use CSS/threshold ${css} only as a guide`),
+  };
+}
+
+// Only peel off this writer's own prefix. A numeric cap, rep target or
+// other custom prescription is not a generic endurance guide.
+function previousCue(prior: string, sport: Sport, quality: boolean, type: string) {
+  if (sport === 'run' && type === 'run_easy' && /^\d{1,2}:[0-5]\d\s*\/\s*(mi|km)$/.test(prior))
+    return '';
+  const prefix = sport === 'bike'
+    ? /^\d+-\d+W at endurance effort\.(?: |$)/
+    : quality
+      ? /^\d+:\d\d–\d+:\d\d\/(?:mi|km) during steady work only\.(?: |$)/
+      : /^\d+:\d\d–\d+:\d\d\/(?:mi|km) at conversational effort\.(?: |$)/;
+  const reference = /^Recent Strava reference ([\d:–]+(?: W|\/km|\/mi|\/100m)) \(activity averages, not a threshold\)\. (Use effort for work intervals|Stay conversational even if slower or easier)\.(?: |$)/;
+  const match = reference.exec(prior);
+  if (match && match[1].endsWith(' W') === (sport === 'bike') &&
+      match[1].endsWith('/100m') === (sport === 'swim') && match[2].startsWith('Use') === quality)
+    return prior.slice(match[0].length);
+  if (sport === 'swim')
+    return prior.replace(/^CSS reference \d+:\d\d(?:\s*\/\s*100\s*m)?\. Stay relaxed\.(?: |$)/i, '');
+  return prior.replace(prefix, '');
+}
+
 export function applySessionTargets(weeks: WeekJson[], p: UserParams, rows: Row[], now: number) {
   const unit = p.paceUnit === 'km' ? 'km' : 'mi';
+  const raw = typeof p.runPace === 'string' ? p.runPace.trim() : '';
+  const pace = raw.replace(new RegExp(`\\s*(?:/|per)\\s*${unit}$`, 'i'), '');
+  const threshold = calculate('run', pace, '', unit, '') ? pace.split(':').map(Number) : null;
+  const ftp = calculate('bike', String(p.bikeFtp ?? ''), '', unit, '')?.value;
+  const css = typeof p.swimPace === 'string' ? p.swimPace.trim() : '';
+  const validCss = calculate('swim', css.replace(/\s*\/\s*100\s*m$/i, ''), '', unit, '');
   const ref = observed(rows, now, unit);
   const refs = { run: ref('run'), bike: ref('bike'), swim: ref('swim') };
   for (const week of weeks)
@@ -60,20 +129,31 @@ export function applySessionTargets(weeks: WeekJson[], p: UserParams, rows: Row[
         continue;
       const quality = /quality/.test(s.type || '');
       let guide = '';
-      const pace = p.runPace?.match(/^(\d+):(\d\d)/);
-      if (sport === 'run' && pace) {
+      const detailTarget = s.details.match(/^Intensity:[ \t]*(.*)$/im)?.[1]?.trim() || '';
+      let prior = s.intensity?.trim() || detailTarget;
+      if (numericTarget.test(detailTarget) && detailTarget !== prior) continue;
+      const suffix = prior.endsWith(baselineCue) ? baselineCue : '';
+      const template = prior.slice(0, prior.length - suffix.length);
+      let scaffold: { intensity: string; details: string } | undefined;
+      if (sport === 'run' && threshold) {
         const at = (delta: number) =>
-          clock(+pace[1] * 60 + Number(pace[2]) + delta / (unit === 'km' ? 1.609344 : 1));
+          clock(threshold[0] * 60 + threshold[1] + delta / (unit === 'km' ? 1.609344 : 1));
+        if (!quality) scaffold = scaffoldPace(template, s.details, unit, at);
+        prior = previousCue(prior, sport, quality, s.type || '');
         if (!quality || /tempo/i.test(s.title || ''))
           guide = quality
             ? at(35) + '–' + at(65) + '/' + unit + ' during steady work only.'
             : at(75) + '–' + at(115) + '/' + unit + ' at conversational effort.';
-      } else if (sport === 'bike' && p.bikeFtp) {
-        if (!quality)
-          guide =
-            Math.round(p.bikeFtp * 0.65) + '-' + Math.round(p.bikeFtp * 0.75) + 'W at endurance effort.';
-      } else if (sport === 'swim' && p.swimPace) {
-        guide = 'CSS reference ' + p.swimPace + '. Stay relaxed.';
+      } else if (sport === 'bike' && ftp) {
+        if (!quality) {
+          scaffold = scaffoldPower(template, s.details, ftp);
+          prior = previousCue(prior, sport, quality, s.type || '');
+          guide = Math.round(ftp * 0.65) + '-' + Math.round(ftp * 0.75) + 'W at endurance effort.';
+        }
+      } else if (sport === 'swim' && validCss) {
+        scaffold = scaffoldSwim(template, s.details, css);
+        prior = previousCue(prior, sport, quality, s.type || '');
+        guide = 'CSS reference ' + css + '. Stay relaxed.';
       } else if (refs[sport]) {
         guide =
           'Recent Strava reference ' +
@@ -81,19 +161,15 @@ export function applySessionTargets(weeks: WeekJson[], p: UserParams, rows: Row[
           ' (activity averages, not a threshold). ' +
           (quality ? 'Use effort for work intervals.' : 'Stay conversational even if slower or easier.');
       }
-      const prior = s.intensity || '';
-      if (!guide || /\d\s*W\b|\d\s*\/\s*(km|mi|100m)\b/i.test(prior)) continue;
-      const intensity = guide + ' ' + prior;
-      s.intensity = intensity.trim();
-      s.details = /^Intensity:.*$/im.test(s.details)
-        ? s.details.replace(/^Intensity:.*$/im, () => 'Intensity: ' + s.intensity)
-        : s.details + '\nIntensity: ' + s.intensity;
+      if (!scaffold && (!guide || numericTarget.test(prior))) continue;
+      s.intensity = scaffold ? scaffold.intensity + suffix : (guide + ' ' + prior).trim();
+      s.details = retainTarget(scaffold?.details ?? s.details, s.intensity);
     }
 }
 
 // A prose rewrite must not erase the reviewed prescription.
 export function retainTarget(details: string, intensity?: string) {
-  if (!intensity || !/\d\s*W\b|\d\s*\/\s*(km|mi|100m)\b/i.test(intensity)) return details;
+  if (!intensity || !numericTarget.test(intensity)) return details;
   return /^Intensity:.*$/im.test(details)
     ? details.replace(/^Intensity:.*$/im, () => 'Intensity: ' + intensity)
     : details + '\nIntensity: ' + intensity;

@@ -7,13 +7,15 @@ import { Button } from '../components/Coast';
 import { ui, C, Gradient } from '../components/TrainingUI';
 import { Highlights } from '../components/PlanGenerationExperience';
 import Feather from '@expo/vector-icons/Feather';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -26,6 +28,21 @@ import { useAuth } from '../auth/AuthProvider';
 import { apiFetch } from '../lib/api';
 import { enrichPlanInBackground } from '../utils/enrichPlan';
 import { PlanGenerationExperience } from '../components/PlanGenerationExperience';
+import { planCompletion } from './planCompletion';
+
+type BuildGap = { sport: 'bike' | 'run'; title: string; peak: number; target: number };
+
+function readBuildOffer(status: number, data: Record<string, unknown> | null, request: string, changed: boolean) {
+  if (status !== 422 || data?.code !== 'RACE_BUILD_GAP') return null;
+  const { constrainedPlanToken: token, gaps, projectedWeeks } = data;
+  if (typeof token !== 'string' || !token.trim() || !Array.isArray(gaps) || !gaps.length ||
+      !gaps.every((g): g is BuildGap => g && (g.sport === 'bike' || g.sport === 'run') &&
+        typeof g.title === 'string' && g.title.trim() && Number.isFinite(g.peak) &&
+        Number.isFinite(g.target) && g.peak > 0 && g.peak < g.target)) return null;
+  const weeks = typeof projectedWeeks === 'number' && Number.isInteger(projectedWeeks) && projectedWeeks > 0
+    ? projectedWeeks : null;
+  return { token, gaps, weeks, request, changed };
+}
 
 type RaceType = (typeof events)[number];
 type Experience = 'Beginner' | 'Intermediate' | 'Advanced';
@@ -217,7 +234,14 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       .join('. '),
   );
   const [generating, setGenerating] = useState(false);
+  const submitting = useRef(false);
+  const [offer, setOffer] = useState<ReturnType<typeof readBuildOffer>>(null);
   const [generationComplete, setGenerationComplete] = useState(false);
+  const [savedWarning, setSavedWarning] = useState<string | null>(null);
+  useEffect(() => {
+    if (savedWarning && Platform.OS === 'ios')
+      AccessibilityInfo.announceForAccessibility(`Your plan is saved. ${savedWarning}`);
+  }, [savedWarning]);
   const [generationStep, setGenerationStep] = useState(0);
   const [, setGenerationProgress] = useState(0);
   const [connectingStrava, setConnectingStrava] = useState(false);
@@ -235,6 +259,12 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   });
   const [, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const formScroll = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (!error || generating || offer) return;
+    formScroll.current?.scrollTo({ y: 0, animated: false });
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(error);
+  }, [error, generating, offer]);
 
   const current = steps[stepIndex];
   const step = current.key;
@@ -373,8 +403,20 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     }
   };
 
-  const generatePlan = async () => {
-    if (!user?.id) return;
+  const openSchedule = () => {
+    if (!submitting.current) return;
+    submitting.current = false;
+    setGenerating(false);
+    onPlanCreated?.();
+  };
+
+  const generatePlan = async (accepted: typeof offer = null) => {
+    if (submitting.current || accepted !== offer) return;
+    setOffer(null);
+    if (!user?.id) {
+      setError('Sign in again to generate your plan.');
+      return;
+    }
     const hours = Number(maxHours);
     if (!projectedWeeks || !raceDate || !Number.isFinite(hours) || hours <= 0) {
       setError('Enter a valid race date and weekly training hours.');
@@ -386,6 +428,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     }
     const metrics=parseNumbers(numbers,running);
     if(metrics.error){setError(metrics.error);return;}
+    submitting.current = true;
     setGenerating(true);
     setGenerationComplete(false);
     setGenerationStep(0);
@@ -393,10 +436,9 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     setError(null);
     setSuccess(null);
 
+    const uncertain = 'We couldn’t confirm whether your plan was saved. Check your schedule before trying again.';
     try {
-      const response = await apiFetch('/api/finalize-plan', {
-        method: 'POST',
-        body: JSON.stringify({
+      const params = {
           raceType,
           raceDate,
           experience,
@@ -409,12 +451,34 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
           twoADaysAllowed,
           clientUserId: user.id,
           useStravaHistory: stravaReady,
-        }),
+      };
+      const request = JSON.stringify(params);
+      if (accepted && accepted.request !== request) {
+        setError('Your details changed. Review them and generate a new plan.');
+        submitting.current = false;
+        setGenerating(false);
+        return;
+      }
+      const response = await apiFetch('/api/finalize-plan', {
+        method: 'POST',
+        body: accepted ? JSON.stringify({ ...params, acceptConstrainedPlanToken: accepted.token }) : request,
       });
 
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload?.ok === false) {
-        setError(payload?.error || 'Could not generate your plan yet.');
+      const payload = await response.json();
+      const completion = planCompletion(response.ok, payload);
+      if (completion.action === 'not-confirmed') {
+        const nextOffer = readBuildOffer(response.status, payload, request, !!accepted);
+        if (nextOffer) setOffer(nextOffer);
+        else {
+          const detail = typeof payload?.error === 'string' ? payload.error : payload?.message;
+          // A server failure can occur after persistence. Only surface explicit rejections.
+          const rejected = response.status >= 400 && response.status < 500
+            ? payload?.ok !== true
+            : payload?.ok === false && (response.ok || response.status === 503);
+          setError(rejected && typeof detail === 'string' && detail.trim() && !detail.trimStart().startsWith('<')
+            ? detail : uncertain);
+        }
+        submitting.current = false;
         setGenerating(false);
         return;
       }
@@ -423,7 +487,7 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       setGenerationStep(magicSteps.length - 1);
       setGenerationComplete(true);
 
-      if (payload?.enrichmentPending && typeof payload?.planId === 'string') {
+      if (payload.enrichmentPending) {
         // Plan is fully usable now (scaffold details are complete); the coach
         // detailing pass runs in the background while the app stays open.
         void enrichPlanInBackground({
@@ -433,13 +497,11 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
         });
       }
       setSuccess('Your calendar is ready. Meet Pip for a walkthrough.');
-      setTimeout(() => {
-        setGenerating(false);
-        onPlanCreated?.();
-      }, 1600);
-    } catch (err) {
-      console.error('[PlanScreen] plan generation failed', err);
-      setError('Could not reach TrainGPT. Try again in a moment.');
+      if (completion.action === 'wait-for-athlete') setSavedWarning(completion.message);
+      else setTimeout(openSchedule, completion.delay);
+    } catch {
+      submitting.current = false;
+      setError(uncertain);
       setGenerating(false);
     }
   };
@@ -451,8 +513,47 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       value: String(strava.activityCount),
       detail: strava.totalHours + ' hours in the latest ' + strava.recentCount + ' activities',
     });
+  if (offer) return (
+    <Modal visible onRequestClose={() => setOffer(null)}>
+      <ScrollView style={ui.screen} contentContainerStyle={{
+        gap: 18, paddingHorizontal: 24, paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
+      }}>
+        <Text accessibilityRole="header" style={ui.head}>
+          {offer.changed ? 'The plan changed. Review the new limits.' : 'This plan falls short of race targets'}
+        </Text>
+        <Text style={ui.label}>With your current training, availability and time to race day, these sessions peak below target:</Text>
+        <View style={[ui.box, { gap: 10, backgroundColor: C.soft }]}>
+          {offer.gaps.map(g => <Text key={g.sport} style={ui.title}>{g.title}: {g.peak} min peak vs {g.target} min target</Text>)}
+        </View>
+        {offer.weeks && <Text style={ui.label}>Reaching both targets may take about {offer.weeks} weeks in total.</Text>}
+        <Text style={ui.label}>This plan does not guarantee race readiness. You can check for missing training or revise your availability or race date.</Text>
+        <Text style={ui.label}>Your schedule stays unchanged unless you accept and the plan passes independent review.</Text>
+        <Pressable accessibilityRole="button" onPress={() => setOffer(null)}
+          style={[ui.box, { backgroundColor: C.accent, alignItems: 'center' }]}>
+          <Text style={[ui.label, { color: 'white' }]}>Revise details</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => void generatePlan(offer)} style={ui.box}>
+          <Text style={[ui.label, { textAlign: 'center' }]}>Accept shorter sessions and submit for review</Text>
+        </Pressable>
+      </ScrollView>
+    </Modal>
+  );
   if (showHighlights && highlights.length)
     return <Highlights count={strava.recentCount} items={highlights} finish={() => show(false)} />;
+  if (savedWarning)
+    return (
+      <ScrollView style={ui.screen} contentContainerStyle={{
+        flexGrow: 1, justifyContent: 'center', gap: 18, paddingHorizontal: 24,
+        paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
+      }}>
+        <Text accessibilityRole="header" style={ui.head}>Your plan is saved.</Text>
+        <Text accessibilityLiveRegion="polite" style={ui.title}>{savedWarning}</Text>
+        <Pressable accessibilityRole="button" onPress={openSchedule}
+          style={[ui.box, { backgroundColor: C.ink, alignItems: 'center' }]}>
+          <Text style={[ui.label, ui.white]}>Open schedule</Text>
+        </Pressable>
+      </ScrollView>
+    );
   if (generating)
     return (
       <PlanGenerationExperience
@@ -561,10 +662,17 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
         ))}
       </View>
       <ScrollView
+        ref={formScroll}
         key={step}
+        style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ gap: 13, paddingVertical: 13 }}
       >
+        {error ? (
+          <Text accessible accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ color: '#a63d3d' }}>
+            {error}
+          </Text>
+        ) : null}
         {step === 'race' && !editing && <VoiceCoach
           context={{ today: toDateKey(new Date()), history: strava.connected }}
           onReview={async (draft, history) => {
@@ -859,11 +967,12 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
                 <Feather name="chevron-right" size={16} />
               </Pressable>
             ))}
-            <TrainingReview running={running} history={stravaReady} review={review} update={updateReview} numbers={numbers} edit={editNumbers} />
+            <TrainingReview running={running} history={stravaReady}
+              longCourse={raceType === 'Half Ironman (70.3)' || raceType === 'Ironman (140.6)'}
+              review={review} update={updateReview} numbers={numbers} edit={editNumbers} />
           </>
         ) : null}
       </ScrollView>
-      {error ? <Text style={{ color: '#a63d3d' }}>{error}</Text> : null}
       <View style={{ paddingBottom: Math.max(24, insets.bottom + 12) }}>
         <Button
           disabled={busy || !projectedWeeks || (step === 'strava' && strava.loading)}

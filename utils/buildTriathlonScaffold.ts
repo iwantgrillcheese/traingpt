@@ -729,7 +729,7 @@ export function buildTriathlonWeekScaffold({
     addSession(days, weekMeta.startDate, strengthDay, makeSession('strength', 'strength', 'Strength', 'Controlled general strength. Keep it smooth and avoid heavy lower-body fatigue before key bike/run sessions.', userParams, weekMeta, index, totalWeeks, 'optional'));
   }
 
-  return scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60), userParams);
+  return scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60, Boolean(weekMeta.plannedLong)), userParams);
 }
 
 export function scaffoldSummary(scaffold: WeekJson | null): string {

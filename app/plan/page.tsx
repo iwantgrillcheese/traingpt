@@ -24,6 +24,20 @@ import { startPlanEnrichment } from "@/lib/enrichmentRunner";
 
 export const dynamic = "force-dynamic";
 
+type BuildGap = { sport: "bike" | "run"; title: string; peak: number; target: number };
+
+function readBuildOffer(status: number, data: Record<string, unknown> | null, request: string, changed: boolean) {
+  if (status !== 422 || data?.code !== "RACE_BUILD_GAP") return null;
+  const { constrainedPlanToken: token, gaps, projectedWeeks } = data;
+  if (typeof token !== "string" || !token.trim() || !Array.isArray(gaps) || !gaps.length ||
+      !gaps.every((g): g is BuildGap => g && (g.sport === "bike" || g.sport === "run") &&
+        typeof g.title === "string" && g.title.trim() && Number.isFinite(g.peak) &&
+        Number.isFinite(g.target) && g.peak > 0 && g.peak < g.target)) return null;
+  const weeks = typeof projectedWeeks === "number" && Number.isInteger(projectedWeeks) && projectedWeeks > 0
+    ? projectedWeeks : null;
+  return { token, gaps, weeks, request, changed };
+}
+
 type DayName =
   | "Monday"
   | "Tuesday"
@@ -391,7 +405,20 @@ function PlanPageContent() {
     null,
   );
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
+  const [offer, setOffer] = useState<ReturnType<typeof readBuildOffer>>(null);
+  const offerHeading = useRef<HTMLHeadingElement>(null);
+  const generateButton = useRef<HTMLButtonElement>(null);
+  const errorNotice = useRef<HTMLDivElement>(null);
+  const restoringFocus = useRef(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (offer) offerHeading.current?.focus();
+    else if (!loading && restoringFocus.current) {
+      restoringFocus.current = false;
+      (errorNotice.current ?? generateButton.current)?.focus();
+    }
+  }, [offer, loading, error]);
   const [proposal, setProposal] = useState<InterpretedAthleteContext | null>(null);
   const [interpreting, setInterpreting] = useState(false);
   const [interpretationEdited, setInterpretationEdited] = useState(false);
@@ -711,7 +738,10 @@ function PlanPageContent() {
 
   const prevStep = () => setActiveStep((prev) => Math.max(prev - 1, 0));
 
-  const submitPlan = async () => {
+  const submitPlan = async (accepted: typeof offer = null) => {
+    if (submitting.current || accepted !== offer) return;
+    restoringFocus.current = true;
+    setOffer(null);
     setError("");
     if(review.safety!=="clear"){setError(review.safety==="hold"?"Planning is on hold while training restrictions are unresolved.":"Review training restrictions first.");return;}
     if (form.athleteNotes.trim() && form.athleteContext?.sourceNotes !== form.athleteNotes.trim()) {
@@ -719,12 +749,15 @@ function PlanPageContent() {
     }
     try { assertContextFeasible({ raceType: form.raceType, raceDate: form.raceDate, maxHours: Number(form.maxHours), planType: isRunPlan ? "running" : "triathlon", restDay: form.restDay, unavailableDays: form.unavailableDays, athleteContext: form.athleteContext }); }
     catch (error) { track("athlete_context_conflict", form.athleteContext ? contextAnalytics(form.athleteContext.context) : {}); setError(error instanceof Error ? error.message : "Please revise your availability."); return; }
+    submitting.current = true;
     setLoading(true);
     setStatusLine(
       "Building your plan around your race, schedule, and constraints…",
     );
 
     const startedAt = Date.now();
+    let failure = "save_unconfirmed";
+    let message = "We couldn’t confirm whether your plan was saved. Check your schedule before trying again.";
 
     try {
       const {
@@ -763,10 +796,7 @@ function PlanPageContent() {
         .filter(Boolean)
         .join("\n");
 
-      const res = await fetch("/api/finalize-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const params = {
           raceType,
           raceDate: form.raceDate,
           experience: form.experience,
@@ -791,31 +821,40 @@ function PlanPageContent() {
           athleteContext: form.athleteContext,
           coachingPriorities: form.coachingPriorities,
           clientUserId: session.user.id,
-        }),
+      };
+      const request = JSON.stringify(params);
+      if (accepted && accepted.request !== request) {
+        failure = "details_changed";
+        message = "Your details changed. Review them and generate a new plan.";
+        throw new Error(failure);
+      }
+      const res = await fetch("/api/finalize-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: accepted ? JSON.stringify({ ...params, acceptConstrainedPlanToken: accepted.token }) : request,
       });
 
-      const text = await res.text();
-      let json: any = null;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        json = null;
-      }
-
-      if (!res.ok) {
+      const json = await res.json();
+      if (!res.ok || json?.ok !== true || typeof json.planId !== "string" || !json.planId.trim()) {
+        const nextOffer = readBuildOffer(res.status, json, request, !!accepted);
+        if (nextOffer) {
+          setOffer(nextOffer);
+          submitting.current = false;
+          setLoading(false);
+          return;
+        }
         if (json?.code === "ATHLETE_CONTEXT_CONFLICT") track("athlete_context_conflict", form.athleteContext ? contextAnalytics(form.athleteContext.context) : {});
-        const backendMessage =
-          typeof json?.error === "string"
-            ? json.error
-            : typeof json?.message === "string"
-              ? json.message
-              : typeof text === "string" &&
-                  text.trim() &&
-                  !text.trim().startsWith("{")
-                ? text.trim()
-                : "We could not generate your plan. Please try again.";
-
-        throw new Error(backendMessage);
+        const detail = typeof json?.error === "string" ? json.error : json?.message;
+        // A server failure can occur after persistence. Only surface explicit rejections.
+        const rejected = res.status >= 400 && res.status < 500
+          ? json?.ok !== true
+          : json?.ok === false && (res.ok || res.status === 503);
+        if (rejected &&
+            typeof detail === "string" && detail.trim() && !detail.trimStart().startsWith("<")) {
+          failure = accepted ? "constrained_plan_rejected" : "plan_rejected";
+          message = detail;
+        }
+        throw new Error(failure);
       }
 
       if (form.secondaryEvent) track("secondary_goal_added", { race_type: form.secondaryEvent.raceType, race_date: form.secondaryEvent.raceDate });
@@ -828,7 +867,7 @@ function PlanPageContent() {
         generation_time_ms: Date.now() - startedAt,
       });
 
-      if (json?.enrichmentPending && typeof json?.planId === "string") {
+      if (json.enrichmentPending) {
         // Fire-and-forget: the plan is fully usable now (scaffold details are
         // complete); the coach detailing pass continues across the redirect.
         void startPlanEnrichment({
@@ -837,32 +876,15 @@ function PlanPageContent() {
         });
       }
 
-      const planIdParam =
-        typeof json?.planId === "string"
-          ? `&planId=${encodeURIComponent(json.planId)}`
-          : "";
-      router.replace(`/schedule?walkthrough=1${planIdParam}`);
+      router.replace(`/schedule?walkthrough=1&planId=${encodeURIComponent(json.planId)}`);
       router.refresh();
-    } catch (err: any) {
-      console.error("[plan] generation failed", err);
+    } catch {
+      submitting.current = false;
       track("plan_generation_failed", {
-        error_type: String(err?.message ?? "unknown").slice(0, 120),
+        error_type: failure,
         generation_time_ms: Date.now() - startedAt,
       });
-      const message =
-        err instanceof Error &&
-        typeof err.message === "string" &&
-        err.message.trim()
-          ? err.message
-          : typeof err === "string"
-            ? err
-            : "Something went wrong while generating your plan. Please try again.";
-
-      setError(
-        message === "[object Object]"
-          ? "We could not generate your plan. Please try again."
-          : message,
-      );
+      setError(message);
       setLoading(false);
     }
   };
@@ -910,10 +932,31 @@ function PlanPageContent() {
     );
   }
 
+  if (offer) return (
+    <main className="min-h-[100dvh] bg-[#F7F6F2] px-4 py-8 text-[#101114]">
+      <section className="mx-auto max-w-xl space-y-5 rounded-[2rem] border border-[#E3E0D8] bg-white p-6 leading-6 sm:p-8">
+        <h1 ref={offerHeading} tabIndex={-1} className="text-2xl font-black tracking-tight">
+          {offer.changed ? "The plan changed. Review the new limits." : "This plan falls short of race targets"}
+        </h1>
+        <p>With your current training, availability and time to race day, these sessions peak below target:</p>
+        <ul className="space-y-2 rounded-2xl bg-[#F7F6F2] p-4 font-semibold">
+          {offer.gaps.map(g => <li key={g.sport}>{g.title}: {g.peak} min peak vs {g.target} min target</li>)}
+        </ul>
+        {offer.weeks && <p>Reaching both targets may take about {offer.weeks} weeks in total.</p>}
+        <p>This plan does not guarantee race readiness. You can check for missing training or revise your availability or race date.</p>
+        <p>Your schedule stays unchanged unless you accept and the plan passes independent review.</p>
+        <div className="flex flex-col gap-3">
+          <button type="button" className="rounded-full bg-[#184FE0] px-5 py-3 font-bold text-white" onClick={() => setOffer(null)}>Revise details</button>
+          <button type="button" className="rounded-full border border-zinc-400 px-5 py-3 font-semibold" onClick={() => void submitPlan(offer)}>Accept shorter sessions and submit for review</button>
+        </div>
+      </section>
+    </main>
+  );
+
   return (
     <main className="min-h-[100dvh] bg-[#F7F6F2] text-[#101114]">
       {loading ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/90 px-6 backdrop-blur">
+        <div role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-white/90 px-6 backdrop-blur">
           <div className="w-full max-w-md rounded-[2rem] border border-[#E3E0D8] bg-white p-8 text-center shadow-sm">
             <div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-2 border-[#E3E0D8] border-t-zinc-950" />
             <h2 className="text-xl font-semibold tracking-tight">
@@ -929,7 +972,7 @@ function PlanPageContent() {
         </div>
       ) : null}
 
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
+      <div style={loading ? { display: "none" } : undefined} className="mx-auto flex min-h-[100dvh] w-full max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col gap-4 border-b border-[#E3E0D8] pb-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#2563FF]">
@@ -1034,7 +1077,7 @@ function PlanPageContent() {
             </div>
 
             {error ? (
-              <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <div ref={errorNotice} tabIndex={-1} role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                 {error}
               </div>
             ) : null}
@@ -1471,7 +1514,8 @@ function PlanPageContent() {
               {currentStep.key === "review" ? (
                 <button
                   type="button"
-                  onClick={submitPlan}
+                  ref={generateButton}
+                  onClick={() => void submitPlan()}
                   className="rounded-full bg-[#2563FF] px-6 py-3 text-sm font-black text-white shadow-[0_14px_35px_rgba(37,99,255,0.24)] transition hover:bg-[#184FE0]"
                 >
                   {hasPlan ? "Re-generate plan" : "Generate plan"}
