@@ -36,6 +36,8 @@ export type UserParams = {
   maxHours: number;         // max training hours per week
   restDay?: string;         // e.g., "Monday"
 
+  assessment?: import('../utils/planAssessment').Assessment;
+  finishGoal?: string;
   // Metrics (optional)
   bikeFtp?: number;
   bikeFTP?: number;
@@ -66,6 +68,7 @@ export type UserParams = {
 };
 
 export type WeekMeta = {
+  plannedLong?:{bike?:number;run?:number};
   label: string; // "Week 1"
   phase: 'Base' | 'Build' | 'Peak' | 'Taper' | 'Recovery' | string;
   startDate: string; // "YYYY-MM-DD"

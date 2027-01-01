@@ -22,7 +22,7 @@ export function retimeWorkout(item: Workout, minutes: number): Workout {
 /** Allocate the week before safety guards. Anchors never fund support workouts.
  * If useful supporting workouts cannot fit, remove slots rather than emit fragments.
  */
-export function allocateTriathlonWeek(week: WeekJson, budgetMinutes: number): WeekJson {
+export function allocateTriathlonWeek(week: WeekJson, budgetMinutes: number, protectCoverage = false): WeekJson {
   if (!Number.isFinite(budgetMinutes) || budgetMinutes <= 0) return week;
   const items = Object.values(week.days).flat().filter((s): s is Workout => typeof s !== 'string' && s.type !== 'race_day');
   let excess = items.reduce((sum, s) => sum + (s.durationMinutes ?? 0), 0) - Math.floor(budgetMinutes);
@@ -42,8 +42,13 @@ export function allocateTriathlonWeek(week: WeekJson, budgetMinutes: number): We
       }
     }
   }
+  // When the plan has explicit endurance anchors, a second ride or run
+  // should not crowd the only pool session out of the week.
+  const swim = protectCoverage ? items.find(s => s.type === 'swim_technique') : undefined;
+  const removalOrder = (s: Workout) => s === swim ? 4 : s.priority === 'optional' ? 0 :
+    s.type === 'swim_endurance' ? 1 : protectCoverage && s.priority === 'key' ? 3 : 2;
   const removable = items.filter(s => s.priority !== 'anchor' && s.type !== 'brick_run')
-    .sort((a, b) => (a.priority === 'optional' ? 0 : a.type === 'swim_endurance' ? 1 : 2) - (b.priority === 'optional' ? 0 : b.type === 'swim_endurance' ? 1 : 2));
+    .sort((a, b) => removalOrder(a) - removalOrder(b));
   for (const item of removable) {
     if (excess <= 0) break;
     removed.add(item);

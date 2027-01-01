@@ -37,6 +37,7 @@ export type AdaptationChange = {
 };
 
 export type AdaptationInputs = {
+  shortMatchedSessions?: number;
   plannedCount: number; // non-rest planned sessions in the ended week
   completedCount: number;
   complianceRatio: number; // 0..1
@@ -79,7 +80,7 @@ function isAnchor(session: StructuredPlanSession) {
 function isQuality(session: StructuredPlanSession) {
   const type = String(session.type ?? '').toLowerCase();
   const title = String(session.title ?? '').toLowerCase();
-  return /quality/.test(type) || /threshold|intervals/.test(title);
+  return /quality/.test(type) || /threshold|intervals|benchmark/.test(title);
 }
 
 function annotate(session: StructuredPlanSession, reason: string) {
@@ -92,6 +93,17 @@ function downgradeToEndurance(session: StructuredPlanSession): { from: string; t
   const sport = String(session.sport ?? '').toLowerCase();
   const from = String(session.title ?? '');
 
+  if (['bike','run','swim'].includes(sport)) {
+    session.intensity = 'Easy';
+    session.purpose = 'Rebuild consistency';
+    session.coachNote = 'Keep this session comfortable.';
+    session.details = `Purpose: Rebuild consistency.\nWorkout: ${session.durationMinutes ?? ''} min easy aerobic ${sport} at comfortable effort.`;
+  }
+  if (sport === 'swim') {
+    session.title = 'Swim Technique';
+    session.type = 'swim_technique';
+    return { from, to: 'Swim Technique' };
+  }
   if (sport === 'bike') {
     session.title = 'Bike Endurance';
     session.type = 'bike_endurance';
@@ -156,6 +168,12 @@ function buildSummary(inputs: AdaptationInputs, changes: AdaptationChange[]): st
   }
 
   return `${base} I adjusted next week: ${parts.join('; ')}. Consistency beats catching up.`;
+}
+
+export function countShortSessions(rows: Array<{ duration?: number | null; completedDurationMinutes?: number | null }>) {
+  return rows.filter(({ duration, completedDurationMinutes: actual }) =>
+    duration != null && duration >= 30 && actual != null && actual > 0 && actual < duration * 0.75
+  ).length;
 }
 
 export function adaptNextWeek({
@@ -244,7 +262,9 @@ export function adaptNextWeek({
   const lowCompliance = inputs.complianceRatio < 0.5 && inputs.plannedCount >= 3;
   // A missed anchor at otherwise-high compliance is handled by the cap rule
   // alone — downgrading quality on top of it double-punishes one bad Saturday.
-  const midCompliance = !lowCompliance && inputs.complianceRatio < 0.8;
+  const shortWeek = (inputs.shortMatchedSessions ?? 0) >= 2 && inputs.complianceRatio >= 0.8
+    && !inputs.missedAnchors.length && !/taper|recovery/i.test(week.phase);
+  const midCompliance = !lowCompliance && (inputs.complianceRatio < 0.8 || shortWeek);
 
   // Rule 2 — reset week: most of last week was missed. Trim volume, strip intensity.
   if (lowCompliance && !inputs.nextWeekDeload) {
@@ -297,7 +317,10 @@ export function adaptNextWeek({
       if (done || isRestOrRace(session) || !isQuality(session) || isAnchor(session)) return;
       const swap = downgradeToEndurance(session);
       if (swap) {
-        const reason = `last week was incomplete (${inputs.completedCount}/${inputs.plannedCount}), so one quality session becomes steady endurance to protect the key work.`;
+        session.details = `Purpose: Rebuild consistency.\nWorkout: ${session.durationMinutes ?? ''} min easy aerobic ${session.sport} at conversational effort.`;
+        const reason = shortWeek
+          ? 'at least two matched workouts were under 75% of the planned time, so one hard session becomes aerobic.'
+          : `last week was incomplete (${inputs.completedCount}/${inputs.plannedCount}), so one quality session becomes steady endurance to protect the key work.`;
         annotate(session, reason);
         changes.push({
           date,

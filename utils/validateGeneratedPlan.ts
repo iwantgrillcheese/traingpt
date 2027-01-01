@@ -317,7 +317,7 @@ function isTriathlonPlan(userParams: UserParams): boolean {
   return /triathlon|sprint|olympic|70\.3|half ironman|ironman|140\.6/.test(race);
 }
 
-function raceFamilyForValidation(raceType: string): 'sprint' | 'olympic' | 'half' | 'ironman' | 'triathlon' {
+export function raceFamilyForValidation(raceType: string): 'sprint' | 'olympic' | 'half' | 'ironman' | 'triathlon' {
   const lower = raceType.toLowerCase();
   if (lower.includes('70.3') || lower.includes('half iron')) return 'half';
   if (lower.includes('ironman') || lower.includes('140.6')) return 'ironman';
@@ -333,7 +333,7 @@ function experienceTierForValidation(experience: unknown): 'beginner' | 'interme
   return 'intermediate';
 }
 
-function expectedPeakFloors(userParams: UserParams) {
+export function expectedPeakFloors(userParams: UserParams) {
   const family = raceFamilyForValidation(userParams.raceType);
   const tier = experienceTierForValidation(userParams.experience);
   if (family === 'sprint') return { longRide: tier === 'advanced' ? 70 : 50, longRun: tier === 'advanced' ? 45 : 30, brickRun: 8 };
@@ -375,10 +375,13 @@ export function validateGeneratedPlan({
   plan,
   expectedWeeks,
   userParams,
+  opening,
 }: {
   plan: GeneratedPlan;
   expectedWeeks?: number;
   userParams: UserParams;
+  // Server-only evidence captured immediately before trimming the delivered calendar.
+  opening?: { eligibleFrom: string; beforeTrim: WeekJson['days'] };
 }): PlanValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -531,8 +534,19 @@ export function validateGeneratedPlan({
     }
 
     if (weekSessionCount === 0 && !isRaceWeek(week, userParams.raceDate)) {
-      emptyWeeks += 1;
-      errors.push(`${label} has no training sessions.`);
+      const elapsedOpening = weekIndex === 0 && opening &&
+        week.startDate === canonicalDates[0] && dayNameFromISO(week.startDate) === 'Monday' &&
+        canonicalDates.indexOf(opening.eligibleFrom) > 0 &&
+        [opening.beforeTrim, week.days].every(calendar =>
+          Object.keys(calendar).length === 7 && canonicalDates.every(date => Array.isArray(calendar[date]))) &&
+        canonicalDates.every(date => week.days[date].length === 0 &&
+          (date < opening.eligibleFrom || opening.beforeTrim[date].length === 0)) &&
+        canonicalDates.some(date => date < opening.eligibleFrom &&
+          opening.beforeTrim[date].some(item => isTrainingSession(item) && (sessionMinutes(item) ?? 0) > 0));
+      if (!elapsedOpening) {
+        emptyWeeks += 1;
+        errors.push(`${label} has no training sessions.`);
+      }
     }
 
     if (!skipLongSessionChecks) {
