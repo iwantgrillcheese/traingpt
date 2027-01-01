@@ -371,6 +371,12 @@ function shouldExpectBrickRun({
   return phase.includes('build') || phase.includes('peak') || weekIndex % 2 === 0;
 }
 
+export function readinessWarning(warning: string) {
+  return /Peak long (?:ride|run) is only|Peak brick run is only|missing Brick Run|no brick runs|not a race-ready promise|longer timeline|best-effort plan/.test(
+    warning,
+  );
+}
+
 export function validateGeneratedPlan({
   plan,
   expectedWeeks,
@@ -452,21 +458,25 @@ export function validateGeneratedPlan({
         }
       });
 
-      for (const item of trainingItems) {
+      const requestedRace = (item: unknown) =>
+        isRecord(item) && item.type === 'race_day' &&
+        (date === userParams.raceDate || date === userParams.secondaryEvent?.raceDate);
+      const ordinaryTraining = trainingItems.filter((item) => !requestedRace(item));
+      for (const item of ordinaryTraining) {
         const sport = objectSportValue(item);
         if (sport && !sportAllowed(date, sport, userParams.sportAvailability)) errors.push(label + ': ' + sport + ' violates sport availability on ' + date);
       }
       const dayName = dayNameFromISO(date);
-      if (dayName && unavailableDays.has(dayName) && trainingItems.length > 0) {
+      if (dayName && unavailableDays.has(dayName) && ordinaryTraining.length > 0) {
         warnings.push(`${label}: training scheduled on unavailable day ${dayName}.`);
       }
 
-      if (dayName && restDay && dayName === restDay && trainingItems.length > 0) {
+      if (dayName && restDay && dayName === restDay && ordinaryTraining.length > 0) {
         warnings.push(`${label}: training scheduled on selected rest day ${restDay}.`);
       }
 
-      if (!twoADaysAllowed && trainingItems.length > 1 && !isAllowedSameDayPairingWhenTwoADaysDisabled(trainingItems)) {
-        warnings.push(`${label}: ${dayName ?? date} has ${trainingItems.length} separate sessions even though two-a-days are disabled.`);
+      if (!twoADaysAllowed && ordinaryTraining.length > 1 && !isAllowedSameDayPairingWhenTwoADaysDisabled(ordinaryTraining)) {
+        warnings.push(`${label}: ${dayName ?? date} has ${ordinaryTraining.length} separate sessions even though two-a-days are disabled.`);
       }
 
       if (trainingItems.length > 3) {
@@ -608,7 +618,10 @@ export function validateGeneratedPlan({
     errors.push('Plan produced zero training sessions.');
   }
 
-  const penalty = errors.length * 20 + warnings.length * 3 + emptyWeeks * 10;
+  // Readiness shortfalls stay visible. Repeating them must not fail an otherwise safe plan.
+  const structuralWarnings = warnings.filter((warning) => !readinessWarning(warning));
+  const readinessCount = warnings.length - structuralWarnings.length;
+  const penalty = errors.length * 20 + structuralWarnings.length * 3 + (readinessCount ? 3 : 0) + emptyWeeks * 10;
   const score = Math.max(0, Math.min(100, 100 - penalty));
 
   return {

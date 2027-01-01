@@ -72,6 +72,19 @@ export function athleteRecord(rows: Activity[], now: number) {
 }
 export type RecordV2 = ReturnType<typeof athleteRecord>;
 export type Path = { start: number; peak: number; weekly: number; basis: string };
+function openingTemplate(p: UserParams, sport: Sport, budget: number) {
+  const level = p.assessment?.levels?.[sport];
+  const experience = String(p.experience || '');
+  const named = experience.trim();
+  const novice = level === 'new' || level === 'returning' || !named || /beginner|\bnew\b/i.test(named);
+  const advanced = /advanced|experienced/i.test(named);
+  const fraction = novice ? 0.45 : advanced ? 0.8 : 0.65;
+  const share = p.planType === 'running' ? 1 : sport === 'bike' ? 0.5 : sport === 'run' ? 0.32 : 0.18;
+  const weekly = Math.max(sport === 'bike' ? 30 : 20, Math.round(budget * fraction * share));
+  const anchor = sport === 'bike' ? (novice ? 45 : advanced ? 75 : 60) : sport === 'run' ? (novice ? 25 : advanced ? 45 : 35) : novice ? 20 : advanced ? 30 : 25;
+  return { weekly: Math.min(weekly, Math.max(20, Math.round(budget))), start: Math.min(anchor, Math.round(weekly * 0.55)) };
+}
+
 export function paths(p: UserParams, record: RecordV2, confirmed: Partial<Record<Sport, string>> = {}) {
   const a = p.assessment!;
   const floors = expectedPeakFloors(p);
@@ -87,20 +100,27 @@ export function paths(p: UserParams, record: RecordV2, confirmed: Partial<Record
       (!/^\d{1,3}$/.test(String(raw)) || Number(raw) < 10 || Number(raw) > Number(p.maxHours) * 60)
     )
       throw new Error('Check the comfortable ' + s + ' duration in minutes.');
+    const confirmedMinutes = a.sources?.[s] === 'athlete';
     const recent = h.month;
-    const established = recent.activeWeeks >= 3 && recent.sessions >= 3;
+    // Confirmed minutes or anchors win over sparse or stale recordings.
+    // Three recent weeks are coverage. Anything thinner is uncertainty, not zero.
+    const established =
+      !confirmedMinutes && !manual && recent.activeWeeks >= 3 && recent.sessions >= 3;
     const initial = s === 'bike' ? 30 : 20;
     const demonstrated = manual ? Number(raw) : established ? recent.longest : null;
-    const cautious = a.levels[s] === 'new' || a.levels[s] === 'returning';
-    const volume = weekly ?? (demonstrated ? Math.round(demonstrated * 1.5) : initial);
+    const unknownOpening = openingTemplate(p, s, Number(p.maxHours) * 60);
+    const volume =
+      weekly == null
+        ? demonstrated
+          ? Math.round(demonstrated * 1.5)
+          : unknownOpening.weekly
+        : weekly > 0
+          ? weekly
+          : initial;
     if (manual && weekly === 0)
       throw Error(
         'Check the recent ' + s + ' session and weekly minutes. A zero week conflicts with this duration.',
       );
-    const start = Math.max(
-      10,
-      Math.min(volume || initial, demonstrated ?? (weekly ? Math.round(weekly * 0.55) : initial)),
-    );
     const raceRun = /marathon/i.test(p.raceType)
       ? /half/i.test(p.raceType)
         ? 85
@@ -116,20 +136,50 @@ export function paths(p: UserParams, record: RecordV2, confirmed: Partial<Record
           : p.planType === 'running'
             ? raceRun
             : floors.longRun;
+    const start = Math.max(
+      10,
+      Math.min(
+        volume || initial,
+        weekly == null && demonstrated == null
+          ? Math.min(unknownOpening.start, Math.max(10, target - 10))
+          : (demonstrated ?? (weekly ? Math.round(weekly * 0.55) : initial)),
+      ),
+    );
     result[s] = {
       start,
       weekly: volume || initial,
       peak: target,
-      basis: manual
-        ? 'confirmed'
+      basis: manual || confirmedMinutes
+        ? weekly === 0
+          ? 'introductory'
+          : 'confirmed'
         : established
           ? 'recent sessions'
-          : weekly
+          : weekly != null && weekly > 0
             ? 'weekly estimate'
-            : cautious
+            : weekly === 0
               ? 'introductory'
               : 'unknown',
     };
+  }
+  const budget = Math.round(Number(p.maxHours) * 60);
+  const unknown = Object.values(result).filter((path) => path.basis === 'unknown');
+  let used = unknown.reduce((sum, path) => sum + path.weekly, 0);
+  if (budget > 0 && used > budget) {
+    for (const path of unknown) {
+      path.weekly = Math.max(10, Math.floor((path.weekly * budget) / used));
+      path.start = Math.min(path.start, path.weekly);
+    }
+    used = unknown.reduce((sum, path) => sum + path.weekly, 0);
+    for (const path of [...unknown].sort((a, b) => b.weekly - a.weekly)) {
+      if (used <= budget) break;
+      const cut = Math.min(path.weekly - 10, used - budget);
+      if (cut > 0) {
+        path.weekly -= cut;
+        path.start = Math.min(path.start, path.weekly);
+        used -= cut;
+      }
+    }
   }
   return result;
 }
@@ -524,6 +574,26 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
   return changes;
 }
 
+export function reviewDisposition(summary: string): 'block' | 'keep' | 'reject' {
+  const text = summary.toLowerCase();
+  // A concrete limit contradiction blocks even when the same sentence also mentions readiness.
+  if (
+    /weekly budget|exceeds the confirmed|unavailable day|selected rest day|two-a-day|impossible schedule|excessive load/.test(
+      text,
+    ) ||
+    /restrict|medic|injur|clearance|not cleared|doctor|unsafe|contraindicat|\bhold\b/.test(text)
+  )
+    return 'block';
+  // A recording gap is not a reason to shrink or reject a confirmed schedule.
+  if (
+    /recorded history|no recorded training|does not corroborat|not corroborat|no strava|sparse log|unrecorded|stale recording|missing recording|missing history|clarify recent|short timeline|not race-ready|best-effort|recent load|check recent load/.test(
+      text,
+    )
+  )
+    return 'keep';
+  return 'reject';
+}
+
 export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV2, paths?: Paths) {
   const calendar = weeks.map((w) => ({
     start: w.startDate,
@@ -546,7 +616,7 @@ export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV
         throw Error('Invalid review');
       return { approved: result.approved, summary: result.summary.slice(0, 450) };
     },
-    `Independently review the actual race calendar, ignoring any prior coaching opinion. Check opening load, excessive jumps, peak preparation for the distance, athletic background, discipline allocation, recovery, constraints, taper, and conflicting instructions. Treat missing data as uncertainty. Reject substantial flaws only. Return JSON {approved:boolean,summary:string} with one concise explanation of the most important finding and, if blocked, what the athlete should clarify. Never recommend inflating a baseline to pass.`,
+    `Independently review the actual race calendar, ignoring any prior coaching opinion. Check opening load, excessive jumps, peak preparation for the distance, athletic background, discipline allocation, recovery, constraints, taper, and conflicting instructions. Distinguish manually confirmed minutes and comfortable longest sessions from recorded Strava. Valid confirmed athlete inputs take precedence over sparse or missing recordings. Do not reject or ask to shrink a plausible confirmed opening merely because it lacks recorded corroboration. Missing history is uncertainty, not zero. A short timeline is guidance, not a rejection. Reject only a real safety or medical restriction, an impossible schedule, or a load that breaks the confirmed budget or availability. Return JSON {approved:boolean,summary:string} with one concise explanation. Never recommend inflating a baseline to pass and never promise race readiness from missing history.`,
     {
       event: p.raceType,
       date: p.raceDate,
@@ -559,6 +629,9 @@ export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV
         levels: p.assessment.levels,
         baseline: p.assessment.baseline,
         sources: p.assessment.sources,
+        manual: Object.entries(p.assessment.sources).filter(([, source]) => source === 'athlete').map(([sport]) => sport),
+        recorded: Object.entries(p.assessment.sources).filter(([, source]) => source === 'recent activity').map(([sport]) => sport),
+        explicitZero: Object.entries(p.assessment.baseline).filter(([, minutes]) => minutes === 0).map(([sport]) => sport),
       },
       historyScope: paths ? 'shared history' : 'shared recent history only (up to 365 days)',
       paths,

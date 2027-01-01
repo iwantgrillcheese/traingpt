@@ -21,6 +21,29 @@ export function raceBuildGaps(rows: Row[], raceDate: string, floors: { longRide:
   return gaps;
 }
 
+export function deliveredLoad(rows: { date: string; duration?: unknown; raw?: { type?: string } }[], raceDates: string[], startDate: string, cap: number) {
+  const selected = new Set(raceDates.filter(Boolean));
+  const totals = new Map<number, number>();
+  for (const row of rows) {
+    if (row.raw?.type === 'race_day' && selected.has(row.date)) continue;
+    if (typeof row.duration !== 'number' || !Number.isFinite(row.duration) || row.duration < 0) return { invalid: true, over: false };
+    const week = Math.floor((Date.parse(row.date) - Date.parse(startDate)) / 604800000);
+    totals.set(week, (totals.get(week) ?? 0) + row.duration);
+  }
+  return { invalid: false, over: [...totals.values()].some((minutes) => minutes > cap) };
+}
+
+// Guidance only. Never a reason to reject a selected race date.
+export function recommendedBuildWeeks(raceType: string) {
+  const family = raceType.toLowerCase();
+  if (/140\.6/.test(family) || (/ironman/.test(family) && !/half|70\.3/.test(family))) return 24;
+  if (/70\.3|half iron/.test(family) || (/marathon/.test(family) && !/half/.test(family))) return 16;
+  if (/half marathon|olympic/.test(family)) return 12;
+  if (/10k|sprint/.test(family)) return 8;
+  if (/5k/.test(family)) return 6;
+  return 8;
+}
+
 // Confirm only the disclosed shortfalls and effective inputs, not undisclosed
 // generated sessions. Supporting minutes can change: each regeneration must
 // pass the gates again and the actual calendar must be independently approved.

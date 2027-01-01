@@ -59,6 +59,8 @@ export function assessPlan(p: UserParams, asOf: string, recent: Load[], results:
           : regular
             ? 'regular'
             : 'unknown';
+    // Athlete-entered minutes, including an explicit zero, outrank sparse or stale
+    // recordings. Unknown coverage stays unknown. It is not stored as zero.
     sources[sport] = manual ? 'athlete' : covered ? 'recent activity' : 'unknown';
     disciplines[sport] = {
       level: status,
@@ -139,11 +141,11 @@ export function applyBaseline(weeks: WeekJson[], a: Assessment, recent: Partial<
     const typical = a.baseline[sport];
     const cautious = a.cautious.includes(sport);
     let sessionCap = recent[sport] ?? Infinity;
-    if (typical == null && !cautious && !Number.isFinite(sessionCap)) continue;
-    // A zero is a request for an introductory exposure. Unknown coverage
-    // is not evidence of zero activity. No test without corroborating evidence.
+    // Unknown coverage is not a zero and must not flatten a race template.
+    // A logged long session can still cap that anchor. Explicit zero stays introductory.
+    if (typical == null && !Number.isFinite(sessionCap)) continue;
     const introduction = sport === 'bike' ? 30 : 20;
-    let ceiling = typical == null && !cautious ? Infinity : typical && typical > 0 ? typical : introduction;
+    let ceiling = typical == null || typical > 0 ? (typical == null ? Infinity : typical) : introduction;
     for (const w of weeks) {
       if (
         Object.values(w.days)
