@@ -436,6 +436,23 @@ test('midweek finalize reviews and saves only the remaining calendar without red
   }
 });
 
+test('mixed review objections block and unknown openings stay inside a one-hour budget', async () => {
+  const { reviewDisposition, paths, athleteRecord } = await load('utils/coachV2.ts');
+  const { deliveredLoad } = await load('utils/constrainedPlan.ts');
+  assert.equal(reviewDisposition('Short timeline and this best-effort plan exceeds the confirmed weekly budget.'), 'block');
+  assert.equal(reviewDisposition('Best-effort plan puts the long run on the selected rest day.'), 'block');
+  assert.equal(reviewDisposition('Opening weekend stacks bike and run despite no recorded training. Clarify recent unrecorded training.'), 'keep');
+  const blank = paths({ planType: 'triathlon', raceType: 'Half Ironman (70.3)', maxHours: 1, experience: '', assessment: { baseline: {}, sources: {}, levels: {} } }, athleteRecord([], Date.parse('2027-01-04')));
+  const advanced = paths({ planType: 'triathlon', raceType: 'Half Ironman (70.3)', maxHours: 8, experience: 'Advanced', assessment: { baseline: { bike: 180 }, sources: { bike: 'athlete' }, levels: { bike: 'regular' } } }, athleteRecord([], Date.parse('2027-01-04')), { bike: '90' });
+  const unknown = Object.values(blank).reduce((sum, path) => sum + path.weekly, 0);
+  assert.ok(unknown <= 60, JSON.stringify(blank));
+  assert.equal(advanced.bike.basis, 'confirmed');
+  assert.equal(advanced.bike.start, 90);
+  assert.equal(deliveredLoad([{ date: '2027-01-10', duration: 600, raw: { type: 'race_day' } }], ['2027-04-11'], '2027-01-04', 300).over, true);
+  assert.equal(deliveredLoad([{ date: '2027-04-11', duration: 600, raw: { type: 'race_day' } }], ['2027-04-11'], '2027-01-04', 300).over, false);
+  assert.equal(deliveredLoad([{ date: '2027-01-10', duration: '600' }], ['2027-04-11'], '2027-01-04', 300).invalid, true);
+});
+
 test('optional Strava outage saves a manual plan without claiming calibration', async () => {
   const block = {focus:'balanced',objective:'Build durability'};
   const agent = async request => ({output_text:JSON.stringify(request.instructions.includes('Independently')
@@ -943,6 +960,8 @@ test('flexible readiness saves no-history, sparse manual and explicit-zero plans
   assert.equal(nonePlan.metadata.paths.run.basis,'unknown');
   assert.ok(!nonePlan.params.bikeFtp && !nonePlan.params.runPace);
   assert.match(none.payload.readinessWarnings.join(' '),/not a race-ready promise/);
+  assert.ok(none.payload.validationWarnings >= none.payload.readinessWarnings.length);
+  assert.ok(none.payload.validationWarnings > 0);
   assert.equal(typeof none.payload.validationWarnings,'number');
   assert.deepEqual(none.payload.plan,JSON.parse(JSON.stringify(nonePlan)));
   for (const row of none.calls[0].args.p_sessions) {
@@ -999,6 +1018,7 @@ test('flexible readiness saves no-history, sparse manual and explicit-zero plans
   assert.equal(historyOnly.calls.length,1);
   assert.equal(historyOnly.payload.plan.metadata.review.independentApproval,false);
   assert.match(historyOnly.payload.reviewWarning,/no recorded training/);
+  assert.ok(historyOnly.payload.validationWarnings >= 1);
   assert.deepEqual(JSON.parse(JSON.stringify(historyOnly.payload.plan)),JSON.parse(JSON.stringify(historyOnly.calls[0].args.p_plan)));
 });
 

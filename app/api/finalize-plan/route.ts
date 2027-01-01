@@ -1,6 +1,6 @@
 import {athleteRecord,paths,planBuild,supportMinutes,transitionMinutes,progress,design,critique,reviewDisposition} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
-import { constrainedPlanOffer, raceBuildGaps, recommendedBuildWeeks } from '@/utils/constrainedPlan';
+import { constrainedPlanOffer, deliveredLoad, raceBuildGaps, recommendedBuildWeeks } from '@/utils/constrainedPlan';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest,restriction} from '@/utils/planAssessment';
 import {calibrate} from '@/utils/calibration';
@@ -686,13 +686,11 @@ export async function POST(req: Request) {
     // Final delivered rows, after repair, calibration, trim and conversion.
     // Race events are not training load. This does not depend on an offer token.
     const weeklyCap = Math.round(Number(userParams.maxHours) * 60);
-    const weekMinutes = new Map<number, number>();
-    for (const row of sessions) {
-      if (row.raw?.type === 'race_day') continue;
-      const week = Math.floor((Date.parse(row.date) - Date.parse(startDateISO)) / 604800000);
-      weekMinutes.set(week, (weekMinutes.get(week) ?? 0) + (row.duration ?? 0));
+    const load = deliveredLoad(sessions, [userParams.raceDate, userParams.secondaryEvent?.raceDate || ''], startDateISO, weeklyCap);
+    if (load.invalid) {
+      return NextResponse.json({ ok: false, code: 'PLAN_QUALITY_GATE_FAILED', error: 'The schedule has an invalid duration. Your existing plan was not changed.' }, { status: 422 });
     }
-    const overCap = [...weekMinutes.values()].some((minutes) => minutes > weeklyCap);
+    const overCap = load.over;
     const structuralBreach = checked.warnings.some((warning) =>
       /training scheduled on (unavailable|selected rest) day|two-a-days are disabled/.test(warning),
     );
@@ -768,7 +766,10 @@ export async function POST(req: Request) {
       enrichmentPending: scaffoldFirst,
       totalWeeks,
       validationScore: checked.score,
-      validationWarnings: checked.warnings.length,
+      validationWarnings: checked.warnings.length
+        + (Array.isArray(planForStorage.metadata?.readinessWarnings) ? planForStorage.metadata.readinessWarnings.length : 0)
+        + (historyWarning ? 1 : 0)
+        + (isPlainRecord(planForStorage.metadata?.review) && planForStorage.metadata.review.independentApproval === false ? 1 : 0),
       readinessWarnings: planForStorage.metadata?.readinessWarnings ?? [],
       ...(historyWarning ? { historyWarning } : {}),
       projectedWeeks,

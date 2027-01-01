@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { load } from './helpers/load-ts.mjs';
-import { constrainedPlanOffer, raceBuildGaps, recommendedBuildWeeks } from '../utils/constrainedPlan.ts';
+import { constrainedPlanOffer, deliveredLoad, raceBuildGaps, recommendedBuildWeeks } from '../utils/constrainedPlan.ts';
 
 const params = { raceType: 'Half Ironman (70.3)', raceDate: '2027-04-11', maxHours: 5 };
 const rows = [
@@ -87,7 +87,7 @@ test('legacy and V2 offers require matching acceptance and independent approval 
     },
   };
   const route = await load('app/api/finalize-plan/route.ts', {
-    '@/utils/constrainedPlan': {raceBuildGaps, recommendedBuildWeeks, constrainedPlanOffer(...args) {
+    '@/utils/constrainedPlan': {raceBuildGaps, recommendedBuildWeeks, deliveredLoad, constrainedPlanOffer(...args) {
       budgetRows = args[1];
       return constrainedPlanOffer(...args);
     }},

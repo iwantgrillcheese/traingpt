@@ -21,6 +21,18 @@ export function raceBuildGaps(rows: Row[], raceDate: string, floors: { longRide:
   return gaps;
 }
 
+export function deliveredLoad(rows: { date: string; duration?: unknown; raw?: { type?: string } }[], raceDates: string[], startDate: string, cap: number) {
+  const selected = new Set(raceDates.filter(Boolean));
+  const totals = new Map<number, number>();
+  for (const row of rows) {
+    if (row.raw?.type === 'race_day' && selected.has(row.date)) continue;
+    if (typeof row.duration !== 'number' || !Number.isFinite(row.duration) || row.duration < 0) return { invalid: true, over: false };
+    const week = Math.floor((Date.parse(row.date) - Date.parse(startDate)) / 604800000);
+    totals.set(week, (totals.get(week) ?? 0) + row.duration);
+  }
+  return { invalid: false, over: [...totals.values()].some((minutes) => minutes > cap) };
+}
+
 // Guidance only. Never a reason to reject a selected race date.
 export function recommendedBuildWeeks(raceType: string) {
   const family = raceType.toLowerCase();

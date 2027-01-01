@@ -75,8 +75,9 @@ export type Path = { start: number; peak: number; weekly: number; basis: string 
 function openingTemplate(p: UserParams, sport: Sport, budget: number) {
   const level = p.assessment?.levels?.[sport];
   const experience = String(p.experience || '');
-  const novice = level === 'new' || level === 'returning' || /beginner|\bnew\b/i.test(experience);
-  const advanced = /advanced|experienced/i.test(experience);
+  const named = experience.trim();
+  const novice = level === 'new' || level === 'returning' || !named || /beginner|\bnew\b/i.test(named);
+  const advanced = /advanced|experienced/i.test(named);
   const fraction = novice ? 0.45 : advanced ? 0.8 : 0.65;
   const share = p.planType === 'running' ? 1 : sport === 'bike' ? 0.5 : sport === 'run' ? 0.32 : 0.18;
   const weekly = Math.max(sport === 'bike' ? 30 : 20, Math.round(budget * fraction * share));
@@ -160,6 +161,25 @@ export function paths(p: UserParams, record: RecordV2, confirmed: Partial<Record
               ? 'introductory'
               : 'unknown',
     };
+  }
+  const budget = Math.round(Number(p.maxHours) * 60);
+  const unknown = Object.values(result).filter((path) => path.basis === 'unknown');
+  let used = unknown.reduce((sum, path) => sum + path.weekly, 0);
+  if (budget > 0 && used > budget) {
+    for (const path of unknown) {
+      path.weekly = Math.max(10, Math.floor((path.weekly * budget) / used));
+      path.start = Math.min(path.start, path.weekly);
+    }
+    used = unknown.reduce((sum, path) => sum + path.weekly, 0);
+    for (const path of [...unknown].sort((a, b) => b.weekly - a.weekly)) {
+      if (used <= budget) break;
+      const cut = Math.min(path.weekly - 10, used - budget);
+      if (cut > 0) {
+        path.weekly -= cut;
+        path.start = Math.min(path.start, path.weekly);
+        used -= cut;
+      }
+    }
   }
   return result;
 }
@@ -556,7 +576,11 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
 
 export function reviewDisposition(summary: string): 'block' | 'keep' | 'reject' {
   const text = summary.toLowerCase();
+  // A concrete limit contradiction blocks even when the same sentence also mentions readiness.
   if (
+    /weekly budget|exceeds the confirmed|unavailable day|selected rest day|two-a-day|impossible schedule|excessive load/.test(
+      text,
+    ) ||
     /restrict|medic|injur|clearance|not cleared|doctor|unsafe|contraindicat|\bhold\b/.test(text)
   )
     return 'block';
