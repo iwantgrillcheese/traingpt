@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { load } from './helpers/load-ts.mjs';
-import { constrainedPlanOffer, raceBuildGaps } from '../utils/constrainedPlan.ts';
+import { constrainedPlanOffer, raceBuildGaps, recommendedBuildWeeks } from '../utils/constrainedPlan.ts';
 
 const params = { raceType: 'Half Ironman (70.3)', raceDate: '2027-04-11', maxHours: 5 };
 const rows = [
@@ -87,7 +87,7 @@ test('legacy and V2 offers require matching acceptance and independent approval 
     },
   };
   const route = await load('app/api/finalize-plan/route.ts', {
-    '@/utils/constrainedPlan': {raceBuildGaps, constrainedPlanOffer(...args) {
+    '@/utils/constrainedPlan': {raceBuildGaps, recommendedBuildWeeks, constrainedPlanOffer(...args) {
       budgetRows = args[1];
       return constrainedPlanOffer(...args);
     }},
@@ -135,34 +135,43 @@ test('legacy and V2 offers require matching acceptance and independent approval 
     assert.equal(response.status, status, result.error);
     return result;
   };
-  const offer = await post(undefined, 422);
-  assert.equal(offer.code, 'RACE_BUILD_GAP');
+  const offer = await post(undefined, 200);
+  assert.equal(offer.code, undefined);
+  assert.match(offer.readinessWarnings.join(' '), /not a race-ready promise/);
   const token = offer.constrainedPlanToken;
-  assert.ok(token, offer.error);
-  assert.equal((await post('wrong', 422)).constrainedPlanToken, token);
-  assert.notEqual((await post(token, 422, { maxHours: 10 })).constrainedPlanToken, token);
+  assert.ok(token, JSON.stringify(offer.readinessWarnings));
+  assert.notEqual(offer.plan.metadata.constrainedPlan?.accepted, true);
+  assert.equal(writes.length, 1);
+  const wrong = await post('wrong', 200);
+  assert.equal(wrong.constrainedPlanToken, token);
+  assert.notEqual(wrong.plan.metadata.constrainedPlan?.accepted, true);
+  assert.notEqual((await post(token, 200, { maxHours: 10 })).constrainedPlanToken, token);
   regeneration = slots => {
     for (const s of slots) if (s.type === 'long_ride') s.durationMinutes -= 1;
   };
-  const changed = await post(token, 422);
-  assert.notDeepEqual(changed.gaps, offer.gaps);
+  const changed = await post(token, 200);
   assert.ok(changed.constrainedPlanToken && changed.constrainedPlanToken !== token);
+  assert.notEqual(changed.plan.metadata.constrainedPlan?.accepted, true);
   let oversized;
   regeneration = slots => {
     oversized = slots.find(s => s.sport === 'swim');
     oversized.durationMinutes = 600;
   };
+  const writesBeforeBudget = writes.length;
   const overBudget = await post(token, 422);
   assert.ok(oversized.durationMinutes > body.maxHours * 60);
   assert.ok(budgetRows.some(s => s.sport === 'swim' && s.date >= iso(new Date(now)) && s.duration === 600));
-  assert.deepEqual(overBudget.gaps,offer.gaps);
   assert.equal(overBudget.constrainedPlanToken, undefined);
+  assert.equal(writes.length, writesBeforeBudget);
   regeneration = undefined;
   assert.equal(reviews.length, 0);
   assert.equal((await post(token, 422)).code, 'COACH_REVIEW');
+  assert.equal(writes.length, writesBeforeBudget);
   verdict = 'true';
-  await post(token, 503);
-  assert.equal(writes.length, 0);
+  const unavailable = await post(token, 200);
+  assert.equal(unavailable.plan.metadata.review.unavailable, true);
+  assert.equal(unavailable.plan.metadata.review.approved, false);
+  assert.notEqual(unavailable.plan.metadata.review.independentApproval, true);
   verdict = true;
   let swim;
   regeneration = slots => {
@@ -171,8 +180,9 @@ test('legacy and V2 offers require matching acceptance and independent approval 
   };
   await post(token, 200, { gaps: [] });
   regeneration = undefined;
-  assert.equal(writes.length, 1);
-  const { p_plan, p_sessions } = writes[0];
+  assert.ok(writes.length > writesBeforeBudget);
+  const { p_plan, p_sessions } = writes.at(-1);
+  assert.equal(p_plan.metadata.constrainedPlan.accepted, true);
   assert.deepEqual(JSON.parse(JSON.stringify(p_plan.metadata.constrainedPlan.gaps)), offer.gaps);
   assert.equal(p_plan.metadata.review.approved, true);
   const manual = reviews.at(-1);
@@ -185,7 +195,6 @@ test('legacy and V2 offers require matching acceptance and independent approval 
   assert.equal(manual.assessment.sources.run, 'athlete');
   const calendarReviewed = manual.calendar;
   assert.ok(calendarReviewed[0].workouts.some(([, title, minutes]) => title === swim.title && minutes === swim.durationMinutes));
-  assert.notDeepEqual(calendarReviewed[0].workouts, reviews[0].calendar[0].workouts);
   assert.equal(calendarReviewed.length, 14);
   for (const [i, week] of calendarReviewed.entries()) {
     const delivered = p_sessions.filter(s => Object.hasOwn(p_plan.weeks[i].days, s.date) && s.raw.type !== 'race_day');
@@ -196,20 +205,20 @@ test('legacy and V2 offers require matching acceptance and independent approval 
   assert.deepEqual(raceBuildGaps(p_sessions, body.raceDate, { longRide: 150, longRun: 75 }), offer.gaps);
 
   const v2 = { engine: 'v2', coachingReview: { ...body.coachingReview, minutes: { bike: '0', run: '60', swim: '60' } } };
-  const blocked = await post(token, 422, { ...v2, coachingReview: { ...v2.coachingReview,
+  const blocked = await post(token, 200, { ...v2, coachingReview: { ...v2.coachingReview,
     minutes: { bike: '0', run: '0', swim: '60' } } });
-  assert.equal(blocked.code, 'RACE_BUILD_GAP');
+  assert.match(blocked.readinessWarnings.join(' '), /not a race-ready promise/);
   assert.equal(blocked.constrainedPlanToken, undefined);
-  const proposed = await post(token, 422, v2);
+  assert.equal(blocked.plan.metadata.review.approved, true);
+  const proposed = await post(token, 200, v2);
   assert.ok(proposed.projectedWeeks > 14);
   assert.ok(proposed.constrainedPlanToken, proposed.error);
-  assert.equal(writes.length, 1);
   const before = reviews.length;
-  await post(proposed.constrainedPlanToken, 200, v2);
+  const acceptedV2 = await post(proposed.constrainedPlanToken, 200, v2);
   assert.equal(reviews.length, before + 1);
-  assert.equal(writes.length, 2);
-  assert.equal(writes[1].p_plan.metadata.constrainedPlan.projectedWeeks, proposed.projectedWeeks);
-  assert.deepEqual(raceBuildGaps(writes[1].p_sessions, body.raceDate, { longRide: 150, longRun: 75 }), proposed.gaps);
+  assert.equal(acceptedV2.plan.metadata.constrainedPlan.accepted, true);
+  assert.equal(acceptedV2.plan.metadata.constrainedPlan.projectedWeeks, proposed.projectedWeeks);
+  assert.deepEqual(raceBuildGaps(writes.at(-1).p_sessions, body.raceDate, { longRide: 150, longRun: 75 }), proposed.gaps);
   const rides = reviews.at(-1).calendar.map(w => w.workouts.find(([, title]) => title === 'Long Ride')?.[2] ?? 0);
   const peak = Math.max(...rides);
   assert.equal(peak, proposed.gaps.find(g => g.sport === 'bike').peak);
@@ -225,7 +234,7 @@ test('legacy and V2 offers require matching acceptance and independent approval 
       const request = { ...options, useStravaHistory };
       const consent = useStravaHistory === true;
       const reads = historyReads;
-      const offered = await post(undefined, 422, request);
+      const offered = await post(undefined, 200, request);
       assert.ok(offered.constrainedPlanToken);
       assert.equal(offered.constrainedPlanToken === unsharedToken, !consent);
       const saved = await post(offered.constrainedPlanToken, 200, request);
@@ -242,7 +251,7 @@ test('legacy and V2 offers require matching acceptance and independent approval 
     }
     // Consent itself must change the fingerprint even if no activities exist.
     emptyHistory = true;
-    const renewed = await post(unsharedToken, 422, { ...options, useStravaHistory: true });
+    const renewed = await post(unsharedToken, 200, { ...options, useStravaHistory: true });
     assert.ok(renewed.constrainedPlanToken && renewed.constrainedPlanToken !== unsharedToken);
     emptyHistory = false;
   }

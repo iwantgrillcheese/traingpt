@@ -21,6 +21,17 @@ export function raceBuildGaps(rows: Row[], raceDate: string, floors: { longRide:
   return gaps;
 }
 
+// Guidance only. Never a reason to reject a selected race date.
+export function recommendedBuildWeeks(raceType: string) {
+  const family = raceType.toLowerCase();
+  if (/140\.6/.test(family) || (/ironman/.test(family) && !/half|70\.3/.test(family))) return 24;
+  if (/70\.3|half iron/.test(family) || (/marathon/.test(family) && !/half/.test(family))) return 16;
+  if (/half marathon|olympic/.test(family)) return 12;
+  if (/10k|sprint/.test(family)) return 8;
+  if (/5k/.test(family)) return 6;
+  return 8;
+}
+
 // Confirm only the disclosed shortfalls and effective inputs, not undisclosed
 // generated sessions. Supporting minutes can change: each regeneration must
 // pass the gates again and the actual calendar must be independently approved.
