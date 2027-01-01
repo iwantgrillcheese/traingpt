@@ -9,8 +9,9 @@ type Props = {
   numbers: Numbers;
   edit: (v: Numbers) => void;
   history: boolean;
+  longCourse: boolean;
 };
-export function TrainingReview({ review: r, update, running, numbers, edit, history }: Props) {
+export function TrainingReview({ review: r, update, running, numbers, edit, history, longCourse }: Props) {
   const [open, show] = useState(true);
   const toggle = (label: string, selected: boolean, press: () => void) => (
     <Pressable
@@ -45,10 +46,13 @@ export function TrainingReview({ review: r, update, running, numbers, edit, hist
   return (
     <View style={{ gap: 14 }}>
       <Text style={ui.title}>Your starting point</Text>
-      <Text style={ui.meta}>
-        {history
-          ? 'Pip compares recent training with your full synced Strava history. Confirm a typical week and a comfortable recent session below.'
-          : 'You can enter a typical week below. Leave unknown values blank.'}
+      <Text style={ui.label}>
+        {history ? 'Pip uses your synced Strava history. ' : ''}
+        {longCourse
+          ? 'For this race, enter typical weekly minutes for each sport not covered by recent synced training.'
+          : 'If you’re returning to a sport and recent synced training doesn’t cover it, enter typical weekly minutes for that sport.'}
+        {' '}Include unrecorded training. Enter 0 only if you did none.
+        {!open && ' Tap “Adjust training by sport” to edit your minutes.'}
       </Text>
       {disciplines.some((s) => (!running || s === 'run') && r.levels[s]) && (
         <Text style={ui.label}>

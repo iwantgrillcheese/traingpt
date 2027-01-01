@@ -28,6 +28,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { apiFetch } from '../lib/api';
 import { enrichPlanInBackground } from '../utils/enrichPlan';
 import { PlanGenerationExperience } from '../components/PlanGenerationExperience';
+import { planCompletion } from './planCompletion';
 
 type BuildGap = { sport: 'bike' | 'run'; title: string; peak: number; target: number };
 
@@ -236,6 +237,11 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   const submitting = useRef(false);
   const [offer, setOffer] = useState<ReturnType<typeof readBuildOffer>>(null);
   const [generationComplete, setGenerationComplete] = useState(false);
+  const [savedWarning, setSavedWarning] = useState<string | null>(null);
+  useEffect(() => {
+    if (savedWarning && Platform.OS === 'ios')
+      AccessibilityInfo.announceForAccessibility(`Your plan is saved. ${savedWarning}`);
+  }, [savedWarning]);
   const [generationStep, setGenerationStep] = useState(0);
   const [, setGenerationProgress] = useState(0);
   const [connectingStrava, setConnectingStrava] = useState(false);
@@ -397,6 +403,13 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
     }
   };
 
+  const openSchedule = () => {
+    if (!submitting.current) return;
+    submitting.current = false;
+    setGenerating(false);
+    onPlanCreated?.();
+  };
+
   const generatePlan = async (accepted: typeof offer = null) => {
     if (submitting.current || accepted !== offer) return;
     setOffer(null);
@@ -452,7 +465,8 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
       });
 
       const payload = await response.json();
-      if (!response.ok || payload?.ok !== true || typeof payload.planId !== 'string' || !payload.planId.trim()) {
+      const completion = planCompletion(response.ok, payload);
+      if (completion.action === 'not-confirmed') {
         const nextOffer = readBuildOffer(response.status, payload, request, !!accepted);
         if (nextOffer) setOffer(nextOffer);
         else {
@@ -483,11 +497,8 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
         });
       }
       setSuccess('Your calendar is ready. Meet Pip for a walkthrough.');
-      setTimeout(() => {
-        submitting.current = false;
-        setGenerating(false);
-        onPlanCreated?.();
-      }, 1600);
+      if (completion.action === 'wait-for-athlete') setSavedWarning(completion.message);
+      else setTimeout(openSchedule, completion.delay);
     } catch {
       submitting.current = false;
       setError(uncertain);
@@ -529,6 +540,20 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
   );
   if (showHighlights && highlights.length)
     return <Highlights count={strava.recentCount} items={highlights} finish={() => show(false)} />;
+  if (savedWarning)
+    return (
+      <ScrollView style={ui.screen} contentContainerStyle={{
+        flexGrow: 1, justifyContent: 'center', gap: 18, paddingHorizontal: 24,
+        paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
+      }}>
+        <Text accessibilityRole="header" style={ui.head}>Your plan is saved.</Text>
+        <Text accessibilityLiveRegion="polite" style={ui.title}>{savedWarning}</Text>
+        <Pressable accessibilityRole="button" onPress={openSchedule}
+          style={[ui.box, { backgroundColor: C.ink, alignItems: 'center' }]}>
+          <Text style={[ui.label, ui.white]}>Open schedule</Text>
+        </Pressable>
+      </ScrollView>
+    );
   if (generating)
     return (
       <PlanGenerationExperience
@@ -942,7 +967,9 @@ export function PlanScreen({ onPlanCreated, onCancel }: PlanScreenProps) {
                 <Feather name="chevron-right" size={16} />
               </Pressable>
             ))}
-            <TrainingReview running={running} history={stravaReady} review={review} update={updateReview} numbers={numbers} edit={editNumbers} />
+            <TrainingReview running={running} history={stravaReady}
+              longCourse={raceType === 'Half Ironman (70.3)' || raceType === 'Ironman (140.6)'}
+              review={review} update={updateReview} numbers={numbers} edit={editNumbers} />
           </>
         ) : null}
       </ScrollView>
