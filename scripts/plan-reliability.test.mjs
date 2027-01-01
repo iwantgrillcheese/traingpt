@@ -1160,6 +1160,16 @@ test('70.3 prescriptions name warmup, work and cooldown that sum to the delivere
   triathlon.alignHalfPrescriptions([trimmed], trained);
   assert.equal(segmentSum(trimmedRide.details), 8);
   assert.match(trimmedRide.coachNote, /Fuel every/);
+  const inexperienced = weeksFor({ ...trained, experience: 'Inexperienced' })[4];
+  assert.doesNotMatch(flat(inexperienced).map(session => `${session.title} ${session.details}`).join('\n'), /Bike Threshold|Run Threshold|95-100% FTP/);
+  const reduced = weeksFor(trained)[4];
+  const reducedBike = Object.values(reduced.days).flat().find(session => session.title === 'Bike Threshold');
+  assert.ok(reducedBike);
+  reducedBike.durationMinutes = 30;
+  triathlon.alignHalfPrescriptions([reduced], trained);
+  assert.equal(reducedBike.title, 'Bike Endurance');
+  assert.equal(segmentSum(reducedBike.details), 30);
+  assert.doesNotMatch(reducedBike.intensity, /threshold|95-100%|209-220W/i);
 });
 
 test('70.3 route persists trimmed durations and does not invent a hard test for returning athletes', async t => {

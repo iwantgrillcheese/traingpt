@@ -295,6 +295,10 @@ function sessionCoachNote(type: TriathlonSessionType, family: RaceFamily): strin
   }
 }
 
+function halfQualityDowngraded(type: TriathlonSessionType, workout: string) {
+  return (type === 'bike_quality' || type === 'run_quality') && !/controlled threshold/i.test(workout);
+}
+
 function composeSessionDetails(args: {
   type: TriathlonSessionType;
   family: RaceFamily;
@@ -302,17 +306,22 @@ function composeSessionDetails(args: {
   workout: string;
   userParams: UserParams;
 }): { details: string; purpose: string; intensity: string; coachNote: string } {
-  const purpose = args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
+  const downgraded = args.family === 'half' && halfQualityDowngraded(args.type, args.workout);
+  const purpose = downgraded
+    ? 'Maintain easy aerobic consistency without adding hard work.'
+    : args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
     ? 'Build controlled threshold power while protecting the weekend long ride.'
     : args.family === 'half' && args.type === 'run_easy'
       ? 'Add low-stress aerobic running and relaxed strides. No hard reps.'
       : sessionPurpose(args.type, args.family);
-  const intensity = args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
+  const intensity = downgraded
+    ? 'Easy conversational effort throughout; relaxed strides only if prescribed.'
+    : args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
     ? (ftpRange(args.userParams.bikeFtp, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.'
     : args.family === 'half' && args.type === 'bike_endurance'
       ? ftpRange(args.userParams.bikeFtp, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.'
       : sessionIntensity(args.type, args.userParams);
-  const coachNote = sessionCoachNote(args.type, args.family);
+  const coachNote = downgraded ? 'Keep it comfortable; do not add hard intervals.' : sessionCoachNote(args.type, args.family);
   const workout = withDuration(args.durationMinutes, args.workout);
 
   return {
@@ -487,7 +496,8 @@ function makeSession(
 
   return {
     sport,
-    title,
+    title: family === 'half' && prescribed && halfQualityDowngraded(type, prescribed)
+      ? (sport === 'bike' ? 'Bike Endurance' : 'Run Easy') : title,
     type,
     priority,
     durationMinutes,
@@ -578,8 +588,8 @@ function aggressiveOk(p: UserParams, sport: 'swim' | 'bike' | 'run') {
   const level = p.assessment?.levels?.[sport];
   if (level === 'new' || level === 'returning') return false;
   const text = String(p.experience ?? '');
-  if (/beginner|novice|\bnew\b|returning/i.test(text)) return false;
-  return /intermediate|advanced|experienced|competitive/i.test(text) || level === 'regular';
+  if (/beginner|novice|\bnew\b|returning|inexperienced|not experienced/i.test(text)) return false;
+  return /\b(intermediate|advanced|experienced|competitive)\b/i.test(text) || level === 'regular';
 }
 
 type PrescriptionPart = { minutes: number; label: string };
@@ -825,7 +835,11 @@ export function alignHalfPrescriptions(weeks: WeekJson[], userParams: UserParams
           workout,
           userParams,
         });
-        const keepNote = !!session.coachNote && !/threshold|tempo|\breps?\b/i.test(session.coachNote);
+        const downgraded = halfQualityDowngraded(type, workout);
+        if (downgraded && /Threshold|Tempo/i.test(session.title || '')) {
+          session.title = type === 'bike_quality' ? 'Bike Endurance' : 'Run Easy';
+        }
+        const keepNote = !downgraded && !!session.coachNote && !/threshold|tempo|\breps?\b/i.test(session.coachNote);
         session.purpose = structured.purpose;
         session.intensity = structured.intensity;
         session.details = keepNote
