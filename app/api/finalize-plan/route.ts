@@ -575,6 +575,10 @@ export async function POST(req: Request) {
     };
     const adjustments=coach?progress(planForStorage.weeks,targets):applyBaseline(planForStorage.weeks,assessment,{run:anchorCap('run'),bike:anchorCap('bike')});
     planForStorage.metadata={...planForStorage.metadata,adjustments};
+    if (normalizedPlanType === 'triathlon') {
+      const { alignHalfPrescriptions } = await import("@/utils/buildTriathlonScaffold");
+      alignHalfPrescriptions(planForStorage.weeks, userParams);
+    }
     calibrate(planForStorage.weeks, userParams, todayISO, history, {
       bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
       run: runPace ? todayISO : run?.date,
