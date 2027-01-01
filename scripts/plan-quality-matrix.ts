@@ -1,3 +1,5 @@
+import {calibrate} from '../utils/calibration.ts';
+import { applyStrategy, periodize, type Strategy } from '../utils/coachStrategy.ts';
 import { addDays, addWeeks, formatISO } from 'date-fns';
 import { buildTriathlonWeekScaffold } from '../utils/buildTriathlonScaffold.ts';
 import { enforceTriathlonScheduleConstraints } from '../utils/enforceTriathlonScheduleConstraints.ts';
@@ -60,14 +62,24 @@ for (const maxHours of [8, 12]) cases.push({
       context: { sportAvailability: { swim: ['Wednesday', 'Thursday'] }, recurringCommitments: [{ day: 'Tuesday', activity: 'Soccer in the evening' }], preferredLongRunDay: 'Sunday' } } },
 });
 
-const results = cases.map((c) => {
-  const weeksMeta = meta(c.weeks);
+cases.push({name:'Returning 70.3',weeks:16,params:{raceType:'Half Ironman (70.3)',experience:'Advanced',maxHours:12,restDay:'Monday',twoADaysAllowed:false,swimComfort:'strong'}});
+cases.push({...cases[cases.length-1],name:'Consistent 70.3'});
+const strategies: (Strategy | null)[] = [null];
+for (const progression of ['foundation','specific']) {
+  for (const focus of ['swim','bike','run','consistency'] as const) {
+    const block = { focus, objective: 'Practice', emphasis: 'strong' };
+    strategies.push({ assessment:'test', progression, base:block, build:block, peak:block });
+  }
+}
+const results = strategies.flatMap(strategy => cases.map((c) => {
+  const history = Array.from({length:8},()=>({swim:60,bike:Math.round(c.params.maxHours*30),run:90}));
+  const weeksMeta = strategy ? periodize(meta(c.weeks),strategy,c.params.experience ?? '',history,c.params.maxHours) : meta(c.weeks);
   const raceDate = iso(addDays(addWeeks(START, c.weeks - 1), 6));
   const params: UserParams = { ...c.params, raceDate };
   const ftp = params.bikeFTP;
   const raw = weeksMeta
     .map((m, i) => buildTriathlonWeekScaffold({ userParams: params, weekMeta: m, index: i, totalWeeks: c.weeks }))
-    .filter((w): w is WeekJson => !!w);
+    .filter((w): w is WeekJson => !!w).map(w=>strategy?applyStrategy(w,strategy):w);
   const scheduled = enforceTriathlonScheduleConstraints({
     weeks: raw,
     raceDate,
@@ -79,6 +91,19 @@ const results = cases.map((c) => {
     athleteContext: params.athleteContext,
   });
   const budgeted = enforceTriathlonTimeBudget({ weeks: scheduled.weeks, maxHours: params.maxHours, raceDate });
+  calibrate(budgeted.weeks, params, budgeted.weeks[0].startDate,c.name==='Consistent 70.3'?history:[]);
+  if(/^(Returning|Consistent) 70.3$/.test(c.name)&&!strategy){
+    const checks=budgeted.weeks.map(w=>Object.values(w.days).flat().map(s=>typeof s==='string'?s:s.title).filter(t=>/Benchmark|Threshold/.test(t||'')));
+    const minutes=budgeted.weeks.map(w=>Object.values(w.days).flat().reduce((n,s)=>n+duration(s),0));
+    const ratio=minutes[14]/minutes[13];
+    if(ratio<0.4||ratio>0.6)throw Error('Unexpected pre-race taper in the 12h fixture');
+    if(c.name.startsWith('Consistent') && (!checks[0].includes('Bike Benchmark')||!checks[1].includes('Run Benchmark')))throw Error('Missing sport-specific history effect');
+    if(c.name.startsWith('Returning') && checks.slice(0,2).flat().some(t=>/Bike|Run/.test(t||'')))throw Error('Missing return buffer');
+    console.log(c.name, minutes.join(','),JSON.stringify(checks));
+    if(!checks[0].includes('Swim Benchmark'))throw Error('Missing early CSS');
+    const titles=budgeted.weeks.flatMap(w=>Object.values(w.days).flat().map(s=>typeof s==='string'?s:s.title));
+    for(const name of ['Bike Benchmark','Run Benchmark','Swim Benchmark','Bike Threshold']) if(!titles.includes(name))throw Error('Missing '+name);
+  }
   assertAthleteContextHonored(budgeted.weeks, params);
   const plan: GeneratedPlan = { planType: 'triathlon', params, weeks: budgeted.weeks };
   const validation = validateGeneratedPlan({ plan, expectedWeeks: c.weeks, userParams: params });
@@ -89,6 +114,9 @@ const results = cases.map((c) => {
   for (const week of budgeted.weeks) {
     const raceWeek = Object.prototype.hasOwnProperty.call(week.days, raceDate);
     const allItems = Object.values(week.days).flatMap(v => Array.isArray(v) ? v : []);
+    const tests=allItems.filter(s=>typeof s!=='string'&&/Benchmark/.test(s.title||''));
+    if(tests.length && (week.deload || raceWeek || /taper|peak/i.test(week.phase) || params.experience==='Beginner'))throw Error(c.name+' invalid test week');
+    if(tests.length>2 || tests.filter(s=>typeof s!=='string'&&s.sport!=='swim').length>1)throw Error(c.name+' stacked tests');
     const total = allItems.reduce((sum, item) => sum + duration(item), 0);
     if (!raceWeek && total > params.maxHours * 60 + 1) budgetViolations.push(`${week.label}:${total}`);
     for (const [date, items] of Object.entries(week.days)) {
@@ -98,9 +126,9 @@ const results = cases.map((c) => {
     if (ftp != null && allItems.some(item => /bike|ride/i.test(text(item))) && !allItems.some(item => text(item).includes(`${Math.round(ftp * .65)}`) || text(item).includes('% FTP'))) ftpTargetMissing = true;
   }
 
-  const pass = validation.ok && budgetViolations.length === 0 && blockedViolations.length === 0 && !ftpTargetMissing;
+  const pass = validation.ok && !validation.warnings.some(w => w.includes("two-a-days are disabled")) && budgetViolations.length === 0 && blockedViolations.length === 0 && !ftpTargetMissing;
   return {
-    name: c.name,
+    name: c.name + (strategy ? ' ' + strategy.progression + ' ' + strategy.base.focus : ' baseline'),
     pass,
     validationScore: validation.score,
     errors: validation.errors,
@@ -112,7 +140,7 @@ const results = cases.map((c) => {
     movedSessions: scheduled.movedSessions,
     droppedSessions: scheduled.droppedSessions,
   };
-});
+}));
 
 for (const result of results) {
   console.log(`${result.pass ? 'PASS' : 'FAIL'} ${result.name} score=${result.validationScore} adjusted=${result.adjustedWeeks} moved=${result.movedSessions} dropped=${result.droppedSessions}`);

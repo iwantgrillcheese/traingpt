@@ -155,7 +155,7 @@ function runPaceRange(userParams: UserParams, addLowSeconds: number, addHighSeco
   const thresholdSeconds = parsePaceToSeconds(userParams.runPace);
   if (!thresholdSeconds) return null;
   const unit = inferRunUnit(userParams);
-  return `${formatPace(thresholdSeconds + addLowSeconds, unit)}-${formatPace(thresholdSeconds + addHighSeconds, unit)}`;
+  return `${formatPace(thresholdSeconds + addLowSeconds / (unit === 'km' ? 1.609344 : 1), unit)}-${formatPace(thresholdSeconds + addHighSeconds / (unit === 'km' ? 1.609344 : 1), unit)}`;
 }
 
 function easyRunRange(userParams: UserParams) {
@@ -167,10 +167,7 @@ function steadyRunRange(userParams: UserParams) {
 }
 
 function thresholdRunRange(userParams: UserParams) {
-  const thresholdSeconds = parsePaceToSeconds(userParams.runPace);
-  if (!thresholdSeconds) return null;
-  const unit = inferRunUnit(userParams);
-  return `${formatPace(thresholdSeconds - 5, unit)}-${formatPace(thresholdSeconds + 10, unit)}`;
+  return runPaceRange(userParams,-5,10);
 }
 
 function ftpRange(ftp: unknown, low: number, high: number): string | null {
@@ -250,6 +247,7 @@ function sessionIntensity(type: TriathlonSessionType, userParams: UserParams): s
     case 'long_ride':
       return ftpRange(userParams.bikeFtp, 0.65, 0.75) ?? 'Mostly Z2 / conversational endurance effort.';
     case 'bike_quality':
+      if (canThreshold(userParams)) return (ftpRange(userParams.bikeFtp, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.';
       return ftpRange(userParams.bikeFtp, 0.82, 0.9) ?? 'Controlled tempo / upper aerobic effort, not maximal.';
     case 'bike_endurance':
       return ftpRange(userParams.bikeFtp, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.';
@@ -408,6 +406,11 @@ function minutesForSession(
   const progress = smoothProgress(index, totalWeeks, family, phase);
   const anchors = adjustAnchorsForTime(ANCHOR_TARGETS[family][tier], family, tier, maxHours);
   const reduced = weekReduction(phase);
+  // Non-race taper week. Preserve rhythm for longer, higher-volume builds.
+  if (phase === 'taper' && totalWeeks >= 10 && maxHours >= 9 && (family === 'half' || family === 'ironman')) {
+    if (type === 'long_ride') return Math.min(Math.round(anchors.longRidePeak * 0.55), family === 'half' ? 100 : 135);
+    if (type === 'long_run') return Math.min(Math.round(anchors.longRunPeak * 0.55), 65);
+  }
 
   if (type === 'race_day') {
     if (family === 'sprint') return 90;
@@ -446,6 +449,7 @@ function minutesForSession(
   if (type === 'bike_endurance') return phase === 'taper' || phase === 'recovery' ? 35 : constrained ? 35 : moderate ? 45 : 55;
   if (type === 'bike_opener') return family === 'sprint' || family === 'olympic' ? 25 : 35;
   if (type === 'run_quality') return phase === 'taper' || phase === 'recovery' ? 30 : constrained ? 35 : moderate ? 45 : 55;
+  if (type === 'run_easy' && phase === 'base' && index >= 1 && !constrained && !userParams.runPace && /advanced|intermediate/i.test(userParams.experience || '')) return 45;
   if (type === 'run_easy') return phase === 'taper' || phase === 'recovery' ? 25 : constrained ? 25 : 35;
   if (type === 'run_opener') return family === 'sprint' || family === 'olympic' ? 15 : 20;
   if (type === 'swim_technique') return phase === 'taper' || phase === 'recovery' ? 30 : constrained ? 30 : moderate ? 40 : 50;
@@ -466,7 +470,9 @@ function makeSession(
   totalWeeks?: number,
   priority: ScaffoldSession['priority'] = 'support'
 ): ScaffoldSession {
-  const durationMinutes = minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  const planned = type==='long_ride'?weekMeta.plannedLong?.bike:type==='long_run'?weekMeta.plannedLong?.run:undefined;
+  const durationMinutes = planned ?? minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  if (planned && planned<60) rawDetails='Keep the entire session conversational with a gentle start and finish.';
   const family = raceFamily(userParams.raceType);
   const structured = composeSessionDetails({ type, family, durationMinutes, workout: rawDetails, userParams });
 
@@ -491,6 +497,10 @@ function getLongRideDetails(userParams: UserParams, weekMeta: WeekMeta) {
     return `Reduced aerobic ride. Stay mostly easy with a few short relaxed race-effort pickups if fresh. ${bikeCue(userParams, 0.62, 0.72, 'Keep the effort clearly aerobic.')}`;
   }
 
+  if (family === 'half' && (phase === 'build' || phase === 'peak')) {
+    const rehearsal=phase==='peak'?'Rehearse your race setup and planned fueling. Finish ready to run.':'Practice drinking and fueling in your race position.';
+    return `Mostly aerobic ride. After warming up, include two controlled 10 min stretches at sustainable race effort with 5 min easy between if fresh. ${rehearsal} ${bikeCue(userParams,0.65,0.75,'Keep the aerobic portions conversational.')}`;
+  }
   if (family === 'half') {
     return `Race-specific 70.3 endurance ride. Keep most of the ride aerobic, practice fueling every 20-30min, and finish controlled. ${bikeCue(userParams, 0.65, 0.75, 'Keep most of the ride in Z2 / conversational endurance effort.')}`;
   }
@@ -549,10 +559,14 @@ function getRunQualityDetails(userParams: UserParams, weekMeta: WeekMeta) {
   return threshold ? `Threshold-focused run. Main set should stay controlled around ${threshold} with easy recoveries; stop short of straining.` : 'Threshold-focused run. Include controlled steady reps with easy recoveries.';
 }
 
+function canThreshold(p: UserParams) {
+  return /intermediate|advanced/i.test(p.experience || '');
+}
 function getBikeMidweekDetails(userParams: UserParams, weekMeta: WeekMeta) {
   const phase = phaseIntensity(weekMeta.phase, weekMeta.deload);
   if (phase === 'recovery' || phase === 'taper') return `Easy aerobic spin. Keep cadence smooth and effort relaxed. ${bikeCue(userParams, 0.55, 0.68, 'Stay very comfortable.')}`;
   if (phase === 'base') return `Aerobic bike with steady Z2 work. Keep effort controlled and build consistency. ${bikeCue(userParams, 0.65, 0.75, 'Stay aerobic throughout.')}`;
+  if (canThreshold(userParams)) return 'Warm up easily for 10 min. Ride 2 × 6 min at controlled threshold effort with 3 min easy between. Cool down for the remaining time. Shorten reps first if needed.';
   return `Bike strength / tempo session. Include controlled steady intervals while keeping the weekend long ride protected. ${bikeCue(userParams, 0.82, 0.9, 'Keep tempo controlled, not maximal.')}`;
 }
 
@@ -672,6 +686,8 @@ export function buildTriathlonWeekScaffold({
     return scheduleAthleteContext({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, userParams);
   }
 
+  const maintainRhythm = (family === 'half' || family === 'ironman') && numericMaxHours(userParams.maxHours) >= 9 &&
+    (totalWeeks ?? 0) >= 10 && isRecoveryOrTaper(phase);
   const safeLongRideDay = chooseDay('bike', longRideDay, used, true, 'run');
   addSession(days, weekMeta.startDate, safeLongRideDay, makeSession('long_ride', 'bike', 'Long Ride', getLongRideDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'anchor'));
   used.add(safeLongRideDay);
@@ -680,26 +696,29 @@ export function buildTriathlonWeekScaffold({
   addSession(days, weekMeta.startDate, safeLongRideDay, makeSession('brick_run', 'run', 'Brick Run', getBrickRunDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
 
   const safeLongRunDay = chooseDay('run', longRunDay, used, true);
-  addSession(days, weekMeta.startDate, safeLongRunDay, makeSession(isRecoveryOrTaper(phase) ? 'run_easy' : 'long_run', 'run', isRecoveryOrTaper(phase) ? 'Run Easy' : 'Long Run', getLongRunDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'anchor'));
+  addSession(days, weekMeta.startDate, safeLongRunDay, makeSession(isRecoveryOrTaper(phase) && !maintainRhythm ? 'run_easy' : 'long_run', 'run', isRecoveryOrTaper(phase) && !maintainRhythm ? 'Run Easy' : 'Long Run', getLongRunDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'anchor'));
   used.add(safeLongRunDay);
 
   const swimTechniqueDay = chooseDay('swim', 2, used);
   addSession(days, weekMeta.startDate, swimTechniqueDay, makeSession('swim_technique', 'swim', 'Swim Technique', getSwimDetails('Technique', userParams), userParams, weekMeta, index, totalWeeks, 'support'));
   used.add(swimTechniqueDay);
 
-  if (shouldIncludeMidweekBike(userParams, phase)) {
+  if (maintainRhythm || shouldIncludeMidweekBike(userParams, phase)) {
     const bikeDay = chooseDay('bike', 4, used);
-    addSession(days, weekMeta.startDate, bikeDay, makeSession(phase === 'build' || phase === 'peak' ? 'bike_quality' : 'bike_endurance', 'bike', phase === 'build' || phase === 'peak' ? 'Bike Threshold' : 'Bike Endurance', getBikeMidweekDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
+    addSession(days, weekMeta.startDate, bikeDay, makeSession(phase === 'build' || phase === 'peak' ? 'bike_quality' : 'bike_endurance', 'bike', phase === 'build' || phase === 'peak' ? (canThreshold(userParams) ? 'Bike Threshold' : 'Bike Tempo') : 'Bike Endurance', getBikeMidweekDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
     used.add(bikeDay);
   }
 
-  if (shouldIncludeSecondSwim(userParams, phase)) {
+  if (maintainRhythm || shouldIncludeSecondSwim(userParams, phase)) {
     const swimEnduranceDay = chooseDay('swim', 5, used);
     addSession(days, weekMeta.startDate, swimEnduranceDay, makeSession('swim_endurance', 'swim', 'Swim Endurance', getSwimDetails('Endurance', userParams), userParams, weekMeta, index, totalWeeks, 'support'));
     used.add(swimEnduranceDay);
   }
 
-  if (shouldIncludeRunQuality(family, phase)) {
+  // Reserve a separate training day for the extra midweek run when doubles are off.
+  const roomForRun = userParams.twoADaysAllowed || !userParams.athleteContext ||
+    Object.values(days).filter(slots => slots.length).length < 7 - blocked.size;
+  if (roomForRun && (maintainRhythm || shouldIncludeRunQuality(family, phase))) {
     const runQualityDay = chooseDay('run', 3, used);
     addSession(days, weekMeta.startDate, runQualityDay, makeSession(phase === 'build' || phase === 'peak' ? 'run_quality' : 'run_easy', 'run', phase === 'build' || phase === 'peak' ? 'Run Threshold' : 'Run Easy', getRunQualityDetails(userParams, weekMeta), userParams, weekMeta, index, totalWeeks, 'key'));
     used.add(runQualityDay);
@@ -710,7 +729,7 @@ export function buildTriathlonWeekScaffold({
     addSession(days, weekMeta.startDate, strengthDay, makeSession('strength', 'strength', 'Strength', 'Controlled general strength. Keep it smooth and avoid heavy lower-body fatigue before key bike/run sessions.', userParams, weekMeta, index, totalWeeks, 'optional'));
   }
 
-  return scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60), userParams);
+  return scheduleAthleteContext(allocateTriathlonWeek({ label: weekMeta.label, phase: weekMeta.phase, startDate: weekMeta.startDate, deload: weekMeta.deload, days } as WeekJson, numericMaxHours(userParams.maxHours) * 60, Boolean(weekMeta.plannedLong)), userParams);
 }
 
 export function scaffoldSummary(scaffold: WeekJson | null): string {
