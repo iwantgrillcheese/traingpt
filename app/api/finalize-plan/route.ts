@@ -438,9 +438,12 @@ export async function POST(req: Request) {
     if('error' in assessed)return NextResponse.json({ok:false,code:'REVIEW_REQUIRED',error:assessed.error},{status:422});
     const {assessment}=assessed;
     userParams.assessment=assessment;
-    // A returning athlete's history may be incomplete. Never silently substitute
-    // an introductory training week for an unknown starting point.
-    const unresolved = assessment.missing.filter(s=>assessment.levels[s]==='returning');
+    const longCourse = normalizedPlanType === 'triathlon' &&
+      ['half','ironman'].includes(raceFamilyForValidation(userParams.raceType));
+    // Neither a returning athlete nor a V2 long-course build should start
+    // from guessed minutes. Covered sports and confirmed zero are not missing.
+    const unresolved = assessment.missing.filter(s =>
+      assessment.levels[s] === 'returning' || (v2 && longCourse));
     if (unresolved.length) return NextResponse.json({
       ok:false, code:'BASELINE_REQUIRED', sports:unresolved,
       error:'I need your recent weekly minutes for '+unresolved.join(' and ')+'. Enter a typical week under training by sport, including any unrecorded sessions. Enter 0 if you did none. Your plan is unchanged.'
@@ -598,12 +601,16 @@ export async function POST(req: Request) {
     // later secondary event as evidence of preparation for the primary race.
     if (checked.ok) assertAthleteContextHonored(planForStorage.weeks, userParams);
     let constrainedAccepted = false;
-    if (normalizedPlanType === 'triathlon' && primaryWeeks >= 10 &&
-        ['half','ironman'].includes(raceFamilyForValidation(userParams.raceType))) {
+    if (longCourse && primaryWeeks >= 10) {
       const floors = expectedPeakFloors(userParams);
       const gaps = raceBuildGaps(sessions, userParams.raceDate, floors);
       if (gaps.length) {
-        const offer = constrainedPlanOffer({
+        // With no current training in any sport and both anchors short,
+        // show the timeline estimate, but don't offer a constrained override.
+        const needsLongerBuild = v2 && gaps.length === 2 &&
+          (['swim','bike','run'] as const).every(s =>
+            assessment.sources[s] === 'athlete' && assessment.baseline[s] === 0);
+        const offer = needsLongerBuild ? undefined : constrainedPlanOffer({
           userId, params: userParams, startDate: startDateISO, v2, gaps,
           coachingReview: body.coachingReview,
           useStravaHistory,
@@ -637,7 +644,9 @@ export async function POST(req: Request) {
         if (!offer?.accepted) return NextResponse.json({
           ok:false,code:'RACE_BUILD_GAP',gaps,projectedWeeks,constrainedPlanToken:offer?.token,
           error:gaps.map(g=>g.title+' peaks at '+g.peak+' min (plan target '+g.target+' min).').join(' ')+estimate+
-            ' Check for missing recent training. Your plan is unchanged.'
+            (needsLongerBuild
+              ? ' Allow more time to build from zero weekly training or revise your recent minutes. Your plan is unchanged.'
+              : ' Check for missing recent training. Your plan is unchanged.')
         },{status:422});
         constrainedAccepted = true;
         planForStorage.metadata = { ...planForStorage.metadata,

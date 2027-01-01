@@ -227,7 +227,7 @@ async function finalize({ agent, activities, coachingReview,metrics={},athleteCo
   return { response, payload: await response.json(), calls };
 }
 
-test('midweek finalize reviews and saves only the remaining calendar without redistributing elapsed work', async t => {
+function routeClock(t) {
   // Each route load has its own VM globals, independent of host mock timers.
   let now;
   class Clock extends Date {
@@ -236,6 +236,85 @@ test('midweek finalize reviews and saves only the remaining calendar without red
   }
   const createContext = vm.createContext;
   t.mock.method(vm, 'createContext', globals => createContext({ ...globals, Date: Clock }));
+  return instant => { now = Date.parse(instant); };
+}
+
+test('V2 long-course capacity distinguishes missing minutes, confirmed zero and shared history', async t => {
+  routeClock(t)('2027-01-01T12:00:00Z');
+  const block = {focus:'balanced',objective:'Build durability'};
+  const reviews = [];
+  let designs = 0;
+  const agent = async request => {
+    if (request.instructions.includes('Independently')) {
+      reviews.push(JSON.parse(request.input).calendar);
+      return {output_text:JSON.stringify({approved:true,summary:'Checked'})};
+    }
+    designs++;
+    return {output_text:JSON.stringify({base:block,build:block,peak:block,assessment:'Returning',reason:'Rebuild',pace:'standard'})};
+  };
+  const activities = [1,8,15,22].map(days => ({sport_type:'Swim',moving_time:3600,
+    start_date:new Date(Date.parse('2027-01-01T12:00:00Z')-days*86400000).toISOString()}));
+  const generate = (minutes,metrics={},levels={}) => finalize({
+    agent,activities,planType:'triathlon',raceType:'Half Ironman (70.3)',raceDate:'2027-04-03',
+    maxHours:8,twoADaysAllowed:true,metrics:{engine:'v2',experience:'Intermediate',useStravaHistory:false,...metrics},
+    coachingReview:{safety:'clear',minutes,levels,longest:{}},
+  });
+  const stale = {acceptConstrainedPlanToken:'stale-offer'};
+  for (const metrics of [{},stale]) {
+    const blank = await generate({},metrics);
+    assert.equal(blank.response.status,422);
+    assert.equal(blank.payload.code,'BASELINE_REQUIRED',blank.payload.error);
+    assert.deepEqual(blank.payload.sports.sort(),['bike','run','swim']);
+    assert.match(blank.payload.error,/weekly minutes/);
+    assert.equal(blank.payload.constrainedPlanToken,undefined);
+    assert.equal(blank.calls.length,0);
+  }
+  const minutes = {bike:'150',run:'105',swim:''};
+  const partial = await generate(minutes,stale);
+  assert.deepEqual(partial.payload.sports,['swim']);
+  assert.equal(partial.calls.length,0);
+  assert.equal(designs,0);
+  for (const metrics of [{},stale]) {
+    const zero = await generate({swim:'0',bike:'0',run:'0'},metrics);
+    assert.equal(zero.response.status,422);
+    assert.equal(zero.payload.code,'RACE_BUILD_GAP',zero.payload.error);
+    assert.equal(zero.payload.gaps.length,2);
+    assert.match(zero.payload.error,/more time to build from zero/);
+    assert.ok(zero.payload.projectedWeeks > 14);
+    assert.equal(zero.payload.constrainedPlanToken,undefined);
+    assert.equal(zero.calls.length,0);
+  }
+  assert.equal(reviews.length,0);
+  const supported = await generate(minutes,{useStravaHistory:true},{bike:'returning',run:'returning'});
+  assert.equal(supported.response.status,200,supported.payload.error);
+  assert.equal(reviews.length,1);
+  assert.equal(supported.calls.length,1);
+  const {p_plan,p_sessions} = supported.calls[0].args;
+  assert.equal(p_plan.params.assessment.sources.swim,'recent activity');
+  assert.equal(p_plan.params.assessment.sources.bike,'athlete');
+  assert.deepEqual(supported.payload.plan,JSON.parse(JSON.stringify(p_plan)));
+  assert.deepEqual(reviews[0].flatMap(w=>w.workouts.map(s=>s.slice(0,3))),
+    Array.from(p_sessions,s=>[s.date,s.raw.title,s.duration]));
+  const limited = {bike:'0',run:'60',swim:'60'};
+  const returning = {bike:'returning',run:'returning'};
+  const offer = await generate(limited,{},returning);
+  assert.equal(offer.payload.code,'RACE_BUILD_GAP');
+  assert.ok(offer.payload.constrainedPlanToken,offer.payload.error);
+  assert.equal(offer.calls.length,0);
+  const acceptance = {acceptConstrainedPlanToken:offer.payload.constrainedPlanToken};
+  const missing = await generate({},acceptance);
+  assert.equal(missing.payload.code,'BASELINE_REQUIRED');
+  assert.equal(missing.calls.length,0);
+  assert.equal(reviews.length,1);
+  const accepted = await generate(limited,acceptance,returning);
+  assert.equal(accepted.response.status,200,accepted.payload.error);
+  assert.equal(reviews.length,2);
+  assert.equal(accepted.calls.length,1);
+  assert.equal(accepted.calls[0].args.p_plan.metadata.constrainedPlan.accepted,true);
+});
+
+test('midweek finalize reviews and saves only the remaining calendar without redistributing elapsed work', async t => {
+  const setClock = routeClock(t);
   const block = {focus:'balanced',objective:'Build durability'};
   let approved = true;
   let reviewed;
@@ -251,13 +330,13 @@ test('midweek finalize reviews and saves only the remaining calendar without red
       agent, raceType:'Half Ironman (70.3)', metrics:{engine:'v2',useStravaHistory:false},
       coachingReview:{safety:'clear',minutes:{bike:'180',run:'120',swim:'60'},longest:{bike:'90',run:'55'}},
     } : {})};
-    now = Date.parse('2026-12-28T12:00:00Z');
+    setClock('2026-12-28T12:00:00Z');
     const monday = await finalize(options);
     assert.equal(monday.response.status,200,monday.payload.error);
     const full = monday.calls[0].args.p_sessions;
     const remaining = full.filter(s => s.date >= '2027-01-01');
     assert.ok(remaining.length < full.length);
-    now = Date.parse('2027-01-01T12:00:00Z');
+    setClock('2027-01-01T12:00:00Z');
     const result = await finalize(options);
     assert.equal(result.response.status,200,result.payload.error);
     const {p_plan:plan,p_sessions:rows} = result.calls[0].args;
