@@ -524,7 +524,7 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
   return changes;
 }
 
-export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV2, paths: Paths) {
+export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV2, paths?: Paths) {
   const calendar = weeks.map((w) => ({
     start: w.startDate,
     phase: w.phase,
@@ -555,6 +555,12 @@ export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV
       rest: p.restDay,
       notes: p.athleteNotes,
       record,
+      assessment: p.assessment && {
+        levels: p.assessment.levels,
+        baseline: p.assessment.baseline,
+        sources: p.assessment.sources,
+      },
+      historyScope: paths ? 'shared history' : 'shared recent history only (up to 365 days)',
       paths,
       calendar,
     },
