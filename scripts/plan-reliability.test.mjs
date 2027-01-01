@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { addDays, addWeeks, formatISO, startOfWeek } from 'date-fns';
 
 import { load } from './helpers/load-ts.mjs';
@@ -226,6 +227,69 @@ async function finalize({ agent, activities, coachingReview,metrics={},athleteCo
   return { response, payload: await response.json(), calls };
 }
 
+test('midweek finalize reviews and saves only the remaining calendar without redistributing elapsed work', async t => {
+  // Each route load has its own VM globals, independent of host mock timers.
+  let now;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const createContext = vm.createContext;
+  t.mock.method(vm, 'createContext', globals => createContext({ ...globals, Date: Clock }));
+  const block = {focus:'balanced',objective:'Build durability'};
+  let approved = true;
+  let reviewed;
+  const agent = async request => {
+    if (request.instructions.includes('Independently')) {
+      reviewed = JSON.parse(request.input).calendar;
+      return {output_text:JSON.stringify({approved,summary:'Check opening load'})};
+    }
+    return {output_text:JSON.stringify({base:block,build:block,peak:block,assessment:'Returning',reason:'Rebuild',pace:'standard'})};
+  };
+  for (const planType of ['running','triathlon']) {
+    const options = {planType, raceDate:'2027-04-03', maxHours:9, ...(planType === 'triathlon' ? {
+      agent, raceType:'Half Ironman (70.3)', metrics:{engine:'v2',useStravaHistory:false},
+      coachingReview:{safety:'clear',minutes:{bike:'180',run:'120',swim:'60'},longest:{bike:'90',run:'55'}},
+    } : {})};
+    now = Date.parse('2026-12-28T12:00:00Z');
+    const monday = await finalize(options);
+    assert.equal(monday.response.status,200,monday.payload.error);
+    const full = monday.calls[0].args.p_sessions;
+    const remaining = full.filter(s => s.date >= '2027-01-01');
+    assert.ok(remaining.length < full.length);
+    now = Date.parse('2027-01-01T12:00:00Z');
+    const result = await finalize(options);
+    assert.equal(result.response.status,200,result.payload.error);
+    const {p_plan:plan,p_sessions:rows} = result.calls[0].args;
+    assert.equal(plan.weeks[0].startDate,'2026-12-28');
+    assert.ok(rows.every(s => s.date >= '2027-01-01'),planType);
+    assert.ok(rows.some(s => s.date === options.raceDate));
+    // Calibration labels depend on today; compare the scheduled workload.
+    const signature = s => [s.date,s.sport,s.duration];
+    assert.deepEqual(Array.from(rows,signature),Array.from(remaining,signature));
+    assert.deepEqual(result.payload.plan,JSON.parse(JSON.stringify(plan)));
+    assert.equal(result.payload.sessionsCreated,rows.length);
+    const calendar = plan.weeks.flatMap(w => Object.entries(w.days));
+    assert.deepEqual(Object.fromEntries(calendar),{...plan.days});
+    assert.ok(calendar.every(([date,slots]) => date >= '2027-01-01' || !slots.length));
+    const planned = Array.from(calendar).flatMap(([date,slots]) =>
+      Array.from(slots,s => [date,s.title,s.durationMinutes ?? null]));
+    assert.deepEqual(Array.from(rows,s => [s.date,s.raw.title,s.duration]),planned);
+    const checked = validator.validateGeneratedPlan({plan,expectedWeeks:14,userParams:plan.params});
+    assert.ok(checked.ok);
+    assert.equal(result.payload.validationScore,checked.score);
+    console.log(planType,'midweek rows',rows.length,'elapsed removed',full.length-rows.length,'score',checked.score);
+    if (planType === 'triathlon') {
+      const workouts = reviewed.flatMap(w => w.workouts.map(s => s.slice(0,3)));
+      assert.deepEqual(workouts,planned);
+      approved = false;
+      const veto = await finalize(options);
+      assert.equal(veto.payload.code,'COACH_REVIEW');
+      assert.equal(veto.calls.length,0);
+    }
+  }
+});
+
 test('60-week running plan saves atomically with no AI key and failed Strava lookup', async () => {
   const { response, payload, calls } = await finalize();
   assert.equal(response.status, 200);
@@ -446,17 +510,18 @@ test('a heart-rate number is never a reviewed pace',async()=>{
 });
 
 test('manual plan uses recent observations without inventing thresholds',async()=>{
+ const now=Date.now();
  const activities=[1,4,6,9].flatMap(days=>['Run','Ride','Swim'].map(sport_type=>({
-  start_date:new Date(Date.now()-days*86400000).toISOString(),sport_type,
+  start_date:new Date(now-days*86400000).toISOString(),sport_type,
   moving_time:1800,distance:sport_type==='Run'?5000:sport_type==='Swim'?1500:15000,average_watts:180
  })));
- const settings={activities,coachingReview:{safety:'clear'},metrics:{paceUnit:'km'},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))};
+ const settings={activities,coachingReview:{safety:'clear'},metrics:{paceUnit:'km',useStravaHistory:true},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))};
  const {calls,payload}=await finalize(settings);
  assert.ok(calls.length,JSON.stringify(payload.error));
  const {p_sessions:rows,p_plan:plan}=calls[0].args;
  for(const text of ['6:00/km','180 W','2:00/100m'])assert.ok(rows.some(s=>s.details?.includes('Recent Strava reference '+text)),text);
  assert.ok(!plan.params.bikeFtp&&!plan.params.runPace&&!plan.params.swimPace);
- for(const options of [{activities:activities.slice(0,6)},{metrics:{useStravaHistory:false}},{activities:activities.map(a=>({...a,start_date:'2020-01-01'}))}]){
+ for(const options of [{activities:activities.slice(0,6)},{metrics:{...settings.metrics,useStravaHistory:false}},{activities:activities.map(a=>({...a,start_date:'2020-01-01'}))}]){
   const result=await finalize({...settings,...options});
   assert.ok(!result.calls[0].args.p_sessions.some(s=>s.details?.includes('Recent Strava reference')));
  }
@@ -475,10 +540,11 @@ test('manual running tempo has steady pace in athlete units even without Strava'
 });
 
 test('weekly volume cannot justify a first long session longer than observed history',async()=>{
+ const now=Date.now();
  const activities=[1,3,5,8,10,12,15,17,19,22,24,26].map(days=>({
-  start_date:new Date(Date.now()-days*86400000).toISOString(),sport_type:'Run',moving_time:1800,distance:5000
+  start_date:new Date(now-days*86400000).toISOString(),sport_type:'Run',moving_time:1800,distance:5000
  }));
- const result=await finalize({activities,coachingReview:{safety:'clear',minutes:{run:'210'}},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))});
+ const result=await finalize({activities,metrics:{useStravaHistory:true},coachingReview:{safety:'clear',minutes:{run:'210'}},planType:'triathlon',raceDate:iso(addDays(addWeeks(start,19),6))});
  const first=result.calls[0].args.p_sessions.find(s=>s.title==='Long Run');
  assert.ok(first && first.duration<=30,JSON.stringify(first));
  assert.doesNotMatch(first.details,/60min/);

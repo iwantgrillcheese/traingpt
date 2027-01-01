@@ -323,7 +323,7 @@ export async function POST(req: Request) {
     const secondaryEvent = normalizeSecondaryEvent(body.secondaryEvent, { raceType, raceDate: String(raceDate), maxHours: weeklyHours });
     if (secondaryEvent && secondaryEvent.raceDate < todayISO) return NextResponse.json({ ok: false, error: 'Secondary race date must be today or later.' }, { status: 400 });
     const horizonDate = secondaryEvent && secondaryEvent.raceDate > raceDate ? secondaryEvent.raceDate : String(raceDate);
-    const startDate = startOfWeek(new Date(), { weekStartsOn: 1 });
+    const startDate = startOfWeek(parseISO(todayISO), { weekStartsOn: 1 });
     const totalWeeks = Math.max(1, differenceInCalendarWeeks(parseISO(horizonDate), startDate, { weekStartsOn: 1 }) + 1);
     if (totalWeeks > MAX_PLAN_WEEKS) {
       return NextResponse.json({ ok: false, error: `That race is more than ${MAX_PLAN_WEEKS} weeks away. Build the race-specific plan when you are closer.` }, { status: 400 });
@@ -562,6 +562,13 @@ export async function POST(req: Request) {
       swim: swimPace ? todayISO : swim?.date,
     },assessment.eligible);
     applySessionTargets(planForStorage.weeks,userParams,stravaHistoryRows,Date.now());
+    // Keep Monday-based scaffolding and full-week limits through repair and
+    // calibration. Discard elapsed slots without refilling the freed budget.
+    for (const week of planForStorage.weeks) {
+      for (const date of Object.keys(week.days)) {
+        if (date < todayISO) week.days[date] = [];
+      }
+    }
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
     const checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams});
     function qualityFailure() {
@@ -578,6 +585,10 @@ export async function POST(req: Request) {
     }
     if (checked.errors.length) return qualityFailure();
     const sessions = convertPlanToSessions(userId, userId, planForStorage as any);
+    // Conversion can remap noncanonical keys to empty calendar dates.
+    if (sessions.some(session => session.date < todayISO)) {
+      return NextResponse.json({ok:false,code:'PLAN_QUALITY_GATE_FAILED',error:'The schedule contains elapsed dates. Your existing plan was not changed.'},{status:422});
+    }
     if (!sessions.length) {
       return NextResponse.json({ ok: false, code: "NO_SESSIONS", error: "The generated plan did not produce a usable schedule. Your existing plan was not changed." }, { status: 422 });
     }
