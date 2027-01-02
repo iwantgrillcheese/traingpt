@@ -9,12 +9,13 @@ const start = startOfWeek(new Date(), { weekStartsOn: 1 });
 const raceDate = iso(addDays(addWeeks(start, 19), 6));
 class AuthError extends Error {}
 
-async function finalize({ coachingReview, athleteNotes = '', athleteContext, finishGoal, preferencesText } = {}) {
+async function finalize({ coachingReview, athleteNotes = '', athleteContext, finishGoal, preferencesText, agent, engine } = {}) {
   const calls = [];
   const query = {};
   for (const method of ['select', 'eq', 'gte', 'order', 'limit', 'range']) query[method] = () => query;
   query.abortSignal = async () => ({ data: [], error: null });
   const route = await load('app/api/finalize-plan/route.ts', {
+    ...(agent ? { openai: { default: class { responses = { create: agent }; } } } : {}),
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/supabase/server': {
       AuthError,
@@ -44,6 +45,7 @@ async function finalize({ coachingReview, athleteNotes = '', athleteContext, fin
       athleteContext,
       finishGoal,
       preferencesText,
+      ...(engine ? { engine } : {}),
     }),
   }));
   return { response, payload: await response.json(), calls };
@@ -112,5 +114,41 @@ test('hold, unresolved notes, previous context and invalid status do not save', 
     assert.equal(held.payload.plan, undefined);
     assert.notEqual(held.payload.restrictions?.status, 'clear');
     assert.notEqual(held.payload.restrictions?.reviewed, true);
+  }
+});
+
+test('v2 mobile review saves not_reported and does not replace a plan on hold', async () => {
+  const block = { focus: 'balanced', objective: 'Build durability' };
+  const agent = async request => ({
+    output_text: JSON.stringify(request.instructions.includes('Independently')
+      ? { approved: true, summary: 'Checked' }
+      : { base: block, build: block, peak: block, assessment: 'Template', reason: 'No logs', pace: 'standard' }),
+  });
+  const coachingReview = {
+    safety: 'not_reported',
+    levels: { run: 'regular' },
+    minutes: { run: '90' },
+    longest: { run: '45' },
+    power: false,
+  };
+  const saved = await finalize({ agent, engine: 'v2', coachingReview, athleteNotes: 'Knee sometimes feels stiff after long days.' });
+  assert.equal(saved.response.status, 200, saved.payload.error);
+  assert.equal(saved.calls.length, 1);
+  assert.equal(saved.calls[0].name, 'replace_plan_and_sessions');
+  const plan = recorded(saved);
+  assert.equal(plan.metadata.source, 'coach-v2');
+  for (const record of [saved.payload.restrictions, plan.params.assessment.restrictions, plan.metadata.restrictions]) {
+    assert.equal(record.status, 'not_reported');
+    assert.equal(record.reviewed, false);
+  }
+  assert.equal(JSON.stringify(plan).includes('"status":"clear"'), false);
+  for (const input of [
+    { coachingReview: { ...coachingReview, safety: 'hold' } },
+    { coachingReview, athleteNotes: 'No running until cleared.' },
+  ]) {
+    const held = await finalize({ agent, engine: 'v2', ...input });
+    assert.equal(held.response.status, 422, JSON.stringify(held.payload));
+    assert.equal(held.calls.length, 0);
+    assert.equal(held.payload.plan, undefined);
   }
 });
