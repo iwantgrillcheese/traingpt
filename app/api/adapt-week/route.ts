@@ -1,3 +1,4 @@
+import { structuredWorkoutFromDetails } from '@/utils/workoutPrescription';
 import { assertAthleteContextHonored } from '@/utils/scheduleAthleteContext';
 import { dateIsPaused, trainingIsPaused, type TrainingPause } from '@/utils/trainingPause';
 import { sessionIsComplete } from '@/utils/sessionCompletion';
@@ -321,6 +322,7 @@ export async function GET(req: NextRequest) {
                 typeof adaptedSession.durationMinutes === 'number' ? adaptedSession.durationMinutes : undefined,
               details: typeof adaptedSession.details === 'string' ? adaptedSession.details : undefined,
               raw: adaptedSession,
+              structured_workout: structuredWorkoutFromDetails(adaptedSession),
             })
             .eq('id', target.id);
         }

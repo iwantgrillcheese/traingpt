@@ -107,12 +107,17 @@ export function buildRunningPlanScaffold({ userParams, weekMeta }: {
         qualityUsed ||= quality;
         const workMinutes = quality ? Math.min(15, minutes - 20) : 0;
         const title = raceWeek ? 'Easy Shakeout' : long ? 'Long Run' : quality ? 'Controlled Tempo Run' : 'Easy Run';
+        const easy = easyIntensity(userParams);
         const intensity = quality
           ? 'Controlled RPE 6/10 during the steady section; easy conversational effort otherwise.'
-          : easyIntensity(userParams);
+          : easy;
+        const warmup = Math.min(8, Math.floor(minutes / 4));
+        const cooldown = Math.min(5, Math.floor(minutes / 5));
         const workout = quality
-          ? `${minutes}min total: 10min easy, ${workMinutes}min controlled steady running, ${minutes - 10 - workMinutes}min easy cooldown.`
-          : `${minutes}min total at conversational effort. Begin and finish gently; use walk breaks as needed.`;
+          ? `${minutes}min. 10 min easy warmup; ${easy} + ${workMinutes} min controlled steady running, RPE 6/10, not a threshold test + ${minutes - 10 - workMinutes} min easy cooldown; ${easy}`
+          : minutes < 15
+            ? `${minutes}min. ${minutes} min conversational running; ${easy}`
+            : `${minutes}min. ${warmup} min easy warmup; ${easy} + ${minutes - warmup - cooldown} min conversational running; ${easy} + ${cooldown} min easy cooldown; ${easy}`;
         days[date.iso] = [{ sport: 'run', title, type: long ? 'long_run' : quality ? 'run_quality' : 'run_easy',
           durationMinutes: minutes, priority: long ? 'anchor' : quality ? 'key' : 'support',
           details: `Purpose: ${long ? 'Build aerobic endurance without racing the workout.' : 'Build consistent running with controlled fatigue.'}\nWorkout: ${workout}\nIntensity: ${intensity}\nCoach note: Finish feeling in control; shorten the session if recovery is poor.`,
