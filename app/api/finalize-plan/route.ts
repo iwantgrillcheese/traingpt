@@ -1,5 +1,6 @@
 import {athleteRecord,paths,planBuild,supportMinutes,transitionMinutes,progress,design,critique,reviewDisposition} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
+import { parseRunHrZones } from '@/utils/runHrZones';
 import { constrainedPlanOffer, deliveredLoad, raceBuildGaps, recommendedBuildWeeks } from '@/utils/constrainedPlan';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest,restriction} from '@/utils/planAssessment';
@@ -296,7 +297,9 @@ export async function POST(req: Request) {
     const earlyNotes = [body.athleteNotes, body.finishGoal, body.preferencesText, ...(Array.isArray(body.coachingPriorities) ? body.coachingPriorities : [])]
       .filter((part) => typeof part === 'string')
       .join(' ');
-    if (body.coachingReview?.safety === 'hold' || restriction(earlyNotes)) {
+    const priorContext = body.athleteContext && typeof body.athleteContext === 'object' ? body.athleteContext : undefined;
+    const knownRestriction = restriction([earlyNotes, typeof priorContext?.sourceNotes === 'string' ? priorContext.sourceNotes : '', priorContext ? JSON.stringify(priorContext) : ''].join(' '));
+    if (body.coachingReview?.safety === 'hold' || knownRestriction) {
       return NextResponse.json({
         ok: false,
         code: 'REVIEW_REQUIRED',
@@ -444,6 +447,7 @@ export async function POST(req: Request) {
       athleteNotes: athleteNotesResolved,
       coachingPriorities: coachingPrioritiesResolved,
       paceUnit: finalPaceUnit,
+      runHrZones: parseRunHrZones(body.runHrZones),
       stravaHistorySummary,
       athleteContext: confirmedContext,
     });
@@ -574,7 +578,11 @@ export async function POST(req: Request) {
       return raw !== undefined && raw !== '' && /^\d{1,3}$/.test(String(raw)) ? Number(raw) : observedAnchors[sport];
     };
     const adjustments=coach?progress(planForStorage.weeks,targets):applyBaseline(planForStorage.weeks,assessment,{run:anchorCap('run'),bike:anchorCap('bike')});
-    planForStorage.metadata={...planForStorage.metadata,adjustments};
+    planForStorage.metadata={...planForStorage.metadata,adjustments,restrictions:assessment.restrictions};
+    if (normalizedPlanType === 'triathlon') {
+      const { alignHalfPrescriptions } = await import("@/utils/buildTriathlonScaffold");
+      alignHalfPrescriptions(planForStorage.weeks, userParams);
+    }
     calibrate(planForStorage.weeks, userParams, todayISO, history, {
       bike: explicitFtp ? todayISO : current(tests,'bike',todayISO)?.date,
       run: runPace ? todayISO : run?.date,
@@ -770,6 +778,7 @@ export async function POST(req: Request) {
         + (Array.isArray(planForStorage.metadata?.readinessWarnings) ? planForStorage.metadata.readinessWarnings.length : 0)
         + (historyWarning ? 1 : 0)
         + (isPlainRecord(planForStorage.metadata?.review) && planForStorage.metadata.review.independentApproval === false ? 1 : 0),
+      restrictions: assessment.restrictions,
       readinessWarnings: planForStorage.metadata?.readinessWarnings ?? [],
       ...(historyWarning ? { historyWarning } : {}),
       projectedWeeks,

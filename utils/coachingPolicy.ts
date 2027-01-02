@@ -13,7 +13,9 @@ export type Snapshot = {
   asOf: string;
   event?: { name: string; date?: string; sports: Sport[]; target?: string };
   limits?: { minutes: number; blockedDays: number[] };
-  restrictions?: { reviewed: boolean; hold: Sport[] };
+  // reviewed true means the athlete explicitly reported no hold. not_reported is an
+  // optional omission, not clearance. A listed hold blocks even if reviewed is omitted.
+  restrictions?: { reviewed?: boolean; hold?: Sport[]; status?: 'clear' | 'hold' | 'not_reported' };
   disciplines: Partial<Record<Sport, Discipline>>;
   results: Result[];
   sharedHistory: boolean;
@@ -87,10 +89,12 @@ export function consult(a: Snapshot) {
   const sports = [...new Set(e.sports)];
   const days = (Date.parse(e.date) - Date.parse(a.asOf)) / day;
   const common = { event: e.name, days, target: e.target, forecast: 'unassessed' };
-  if (!a.restrictions?.reviewed)
+  const held = sports.filter((s) => a.restrictions?.hold?.includes(s));
+  // Known holds are not bypassed by omitting reviewed or sending not_reported.
+  if (held.length || a.restrictions?.status === 'hold')
+    return { ...common, action: 'hold', reason: 'restricted-discipline', held } as const;
+  if (a.restrictions?.status !== 'not_reported' && a.restrictions?.reviewed !== true)
     return { ...common, action: 'review-limits', reason: 'unconfirmed-restrictions' } as const;
-  const held = sports.filter((s) => a.restrictions?.hold.includes(s));
-  if (held.length) return { ...common, action: 'hold', reason: 'restricted-discipline', held } as const;
   if (a.response === 'unusual-fatigue')
     return { ...common, action: 'hold', reason: 'check-recovery' } as const;
   const disciplines = sports.map((s) => evidenceFor(a, s));

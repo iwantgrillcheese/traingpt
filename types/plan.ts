@@ -44,6 +44,8 @@ export type UserParams = {
   runPace?: string;         // "6:55 / mi"
   swimPace?: string;        // "1:32 / 100m"
   paceUnit?: 'mi' | 'km';
+  /** Optional explicit run HR bounds. Never inferred from Strava or formulas. */
+  runHrZones?: import('../utils/runHrZones').RunHrZones;
 
   // Preferences (optional)
   trainingPrefs?: TrainingPrefs;

@@ -601,7 +601,7 @@ export async function critique(p: UserParams, weeks: WeekJson[], record: RecordV
     deload: w.deload,
     workouts: Object.entries(w.days).flatMap(([date, slots]) =>
       slots.flatMap((s) =>
-        typeof s === 'string' ? [] : [[date, s.title, s.durationMinutes, s.intensity?.slice(0, 90)]],
+        typeof s === 'string' ? [] : [[date, s.title, s.durationMinutes, s.intensity?.replace(/\b\d+-\d+ bpm\b/g, 'stated HR zone').slice(0, 90)]],
       ),
     ),
   }));

@@ -29,6 +29,10 @@ test('ask for only what is missing and never guess a race date', () => {
 test('hold, pause and fatigue outrank aggressive goals', () => {
   assert.equal(decide({ restrictions: undefined }).action, 'review-limits');
   assert.equal(decide({ restrictions: { reviewed: true, hold: ['run'] } }).reason, 'restricted-discipline');
+  assert.equal(decide({ restrictions: { hold: ['run'] } }).reason, 'restricted-discipline');
+  assert.equal(decide({ restrictions: { status: 'not_reported', hold: ['bike'] } }).reason, 'restricted-discipline');
+  assert.equal(decide({ restrictions: { status: 'not_reported', reviewed: false } }).action, 'review-strategy');
+  assert.equal(decide({ restrictions: { status: 'unknown' } }).action, 'review-limits');
   assert.equal(decide({ paused: true }).reason, 'paused');
   assert.equal(decide({ response: 'unusual-fatigue' }).reason, 'check-recovery');
   assert.equal(decide({ response: 'schedule-disruption' }).adaptation, 'rearrange');

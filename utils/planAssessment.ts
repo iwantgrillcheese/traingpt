@@ -7,32 +7,55 @@ const sports: Sport[] = ['swim', 'bike', 'run'];
 type Load = Record<Sport, number>;
 const record = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === 'object' && !Array.isArray(x);
-// Extra stop for contradictory notes. This is not a substitute for explicit review.
+// Extra stop for contradictory notes. This is not a diagnosis or a medical clearance.
 export function restriction(text: string) {
   const normalized = text.toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
   return /\b(?:no|avoid|cannot|cant|dont|must not|not allowed to|stop|unable to|not cleared (?:to|for))\s+(?:any |all )?(?:run(?:ning|s)?|swim(?:ming|s)?|cycl(?:e|ing)|rid(?:e|ing)|bik(?:e|ing)|exercise|training)\b(?!\s+(?:continuously|far|fast|well|yet|nonstop|without stopping|on|before|after|during|until [0-9]|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?|pool|gear|access|computer|power|meter|experience|history|shoes|watch)\b)|\b(?:injured|stress fracture|awaiting clearance|until (?:medically )?cleared|doctor told me to stop)\b/.test(
     normalized,
   );
 }
+export type RestrictionRecord = { status: 'clear' | 'not_reported'; reviewed: boolean };
+// Omission and not_reported are the same truthful state. They are not 'clear'.
+// pending, unknown, and any other supplied value are invalid, not safe.
+export function restrictionDisclosure(raw: unknown): RestrictionRecord | { status: 'hold' | 'invalid'; reviewed: false } {
+  if (raw == null) return { status: 'not_reported', reviewed: false };
+  if (!record(raw) || raw.safety == null || raw.safety === '') return { status: 'not_reported', reviewed: false };
+  if (raw.safety === 'not_reported') return { status: 'not_reported', reviewed: false };
+  if (raw.safety === 'clear') return { status: 'clear', reviewed: true };
+  if (raw.safety === 'hold') return { status: 'hold', reviewed: false };
+  return { status: 'invalid', reviewed: false };
+}
+const textLeaves = (value: unknown, out: string[] = []): string[] => {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((item) => textLeaves(item, out));
+  else if (record(value)) Object.values(value).forEach((item) => textLeaves(item, out));
+  return out;
+};
 export function assessPlan(p: UserParams, asOf: string, recent: Load[], results: Result[], raw: unknown) {
   const relevant: Sport[] = p.planType === 'running' ? ['run'] : sports;
   const review = record(raw) ? raw : null;
+  const disclosure = restrictionDisclosure(raw);
   const fail = (error: string) => ({ error }) as const;
-  if (
-    restriction(
-      [p.athleteNotes, p.finishGoal, p.preferencesText, ...(p.coachingPriorities || [])].join(' '),
-    ) ||
-    review?.safety === 'hold'
-  )
+  const knownHold = restriction(
+    [
+      p.athleteNotes,
+      p.finishGoal,
+      p.preferencesText,
+      ...(p.coachingPriorities || []),
+      p.athleteContext?.sourceNotes,
+      ...textLeaves(p.athleteContext?.context),
+    ].join(' '),
+  );
+  if (knownHold || disclosure.status === 'hold')
     return fail(
       'Plan on hold. Your notes or review indicate a training restriction. Resolve it before planning. Your existing schedule is unchanged.',
     );
-  if (raw !== undefined && review?.safety !== 'clear')
+  if (disclosure.status === 'invalid')
     return fail('Review any training restrictions before creating a plan.');
-  if (!review && p.athleteNotes && !p.athleteContext)
-    return fail(
-      'Please update the app and review your training restrictions before creating a plan from notes.',
-    );
+  const restrictions: RestrictionRecord =
+    disclosure.status === 'clear'
+      ? { status: 'clear', reviewed: true }
+      : { status: 'not_reported', reviewed: false };
   const disciplines: Snapshot['disciplines'] = {};
   const sources: Partial<Record<Sport, string>> = {};
   for (const sport of relevant) {
@@ -73,7 +96,10 @@ export function assessPlan(p: UserParams, asOf: string, recent: Load[], results:
     asOf,
     event: { name: p.raceType, date: p.raceDate, sports: relevant, target: p.finishGoal },
     limits: { minutes: p.maxHours * 60, blockedDays: [] },
-    restrictions: { reviewed: true, hold: [] },
+    restrictions:
+      restrictions.status === 'clear'
+        ? { reviewed: true, hold: [], status: 'clear' as const }
+        : { reviewed: false, status: 'not_reported' as const },
     disciplines,
     results,
     sharedHistory: recent.length > 0,
@@ -98,6 +124,7 @@ export function assessPlan(p: UserParams, asOf: string, recent: Load[], results:
       levels: Object.fromEntries(decision.disciplines.map((d) => [d.sport, d.level])),
       missing: decision.disciplines.filter((d) => d.minutes === null).map((d) => d.sport),
       targets: { bike: p.bikeFtp, run: p.runPace, swim: p.swimPace },
+      restrictions,
     },
   };
 }
