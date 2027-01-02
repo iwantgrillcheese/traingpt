@@ -4,6 +4,7 @@ import { resolveAthleteContext, hasSchedulingContext } from './athleteContext';
 import { assertContextFeasible, commitmentPenalty, assertAthleteContextHonored } from './scheduleAthleteContext';
 import { computeRunTargets } from './runTargets';
 import { withEasyHr } from './runHrZones.ts';
+import { plannedDuration } from './plannedDuration.ts';
 import type { UserParams, WeekJson, WeekMeta } from '@/types/plan';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -89,12 +90,18 @@ export function buildRunningPlanScaffold({ userParams, weekMeta }: {
         raceWeek ? 20 : taper ? 45 : Infinity));
       // Limited availability reduces volume; never cram missed runs into a mega-session.
       volume = Math.min(volume, longCap * selected.length);
-      const longMinutes = Math.min(longCap, volume, meta.plannedLong?.run ?? Math.max(Math.ceil(volume / selected.length), Math.round(volume * 0.3)));
-      const support = selected.filter(date => date !== longDate).sort((a, b) => a.offset - b.offset);
+      // At very low volumes, a five-minute increase may exceed the existing 8% weekly progression guard. Preserve exact minutes there instead of repeatedly losing a slot on each recovery week. For normal volumes, share the budget in five-minute slots, not three independently rounded-down sessions.
+      const roundedSlots = volume >= 65;
+      const rawLong = Math.min(longCap, volume, meta.plannedLong?.run ?? Math.max(Math.ceil(volume / selected.length), Math.round(volume * 0.3)));
+      const longMinutes = !roundedSlots ? rawLong : meta.plannedLong?.run != null ? plannedDuration(rawLong)
+        : Math.min(plannedDuration(Math.min(longCap, volume)), Math.ceil(rawLong / 5) * 5);
       let remaining = volume - longMinutes;
+      // Allocate only as many support days as can each hold a useful 10-minute session. Respect earlier spacing preferences before sorting by date; never leak the remainder into planned-but-discarded tiny sessions.
+      const support = selected.filter(date => date !== longDate).slice(0, Math.floor(remaining / 10)).sort((a, b) => a.offset - b.offset);
       let qualityUsed = false;
       const allocations = [{ date: longDate, minutes: longMinutes, long: !raceWeek }, ...support.map((date, i) => {
-        const minutes = Math.min(longMinutes, Math.floor(remaining / (support.length - i)));
+        const availableMinutes = Math.min(longMinutes, Math.floor(remaining / (support.length - i)));
+        const minutes = roundedSlots ? plannedDuration(availableMinutes) : availableMinutes;
         remaining -= minutes;
         return { date, minutes, long: false };
       })];

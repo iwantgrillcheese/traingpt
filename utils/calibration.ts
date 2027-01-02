@@ -134,7 +134,9 @@ export function calibrate(
           Object.assign(support, {
             title: 'Easy Mobility',
             intensity: 'Easy',
-            details: 'Gentle mobility after the benchmark. No lifting or hard efforts.',
+            purpose: 'Recover gently after the benchmark.',
+            coachNote: 'No lifting or hard efforts.',
+            details: 'Purpose: Recover gently after the benchmark.\nWorkout: ' + support.durationMinutes + 'min. ' + support.durationMinutes + ' min gentle mobility; alternate comfortable ankle, hip and shoulder movement, no lifting.\nIntensity: Easy.\nCoach note: No lifting or hard efforts.',
           });
         }
         if (test) {

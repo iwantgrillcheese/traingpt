@@ -1,6 +1,7 @@
 import { consult, type Snapshot } from './coachingPolicy.ts';
 import type { Result, Sport } from '../mobile/src/utils/fitness';
 import type { UserParams, WeekJson } from '../types/plan';
+import { plannedDuration } from './plannedDuration.ts';
 import { retimeWorkout } from './triathlonWeekBudget.ts';
 
 const sports: Sport[] = ['swim', 'bike', 'run'];
@@ -213,14 +214,14 @@ export function applyBaseline(weeks: WeekJson[], a: Assessment, recent: Partial<
       let after = 0;
       for (const s of keep) {
         const original = s.durationMinutes!;
-        const minutes = Math.min(
+        const minutes = plannedDuration(Math.min(
           /^(long_run|long_ride)$/.test(s.type || '') ? sessionCap : Infinity,
           minimum(s) + Math.floor((original - minimum(s)) * Math.min(1, available / Math.max(1, slack))),
-        );
+        ), s.type === 'brick_run' ? 8 : 0);
         const quality = /quality/.test(s.type || '');
         const easy =
           (cautious && quality) ||
-          (minutes < original && (quality || minutes < 30 || /long_|brick_/.test(s.type || '')));
+          (minutes < original && (quality || minutes < 30 || /long_|brick_/.test(s.type || '') || s.sport === 'run'));
         if (minutes < original) Object.assign(s, retimeWorkout(s, minutes));
         if (easy) {
           if (quality)

@@ -1,5 +1,6 @@
 import { SchedulingConflict, sportAllowed } from './sportAvailability.ts';
 import { allocateTriathlonWeek } from './triathlonWeekBudget.ts';
+import { plannedDuration } from './plannedDuration.ts';
 import { addDays, formatISO, isValid, parseISO } from 'date-fns';
 import { resolveAthleteContext } from './athleteContext.ts';
 import { scheduleAthleteContext, assertContextFeasible } from './scheduleAthleteContext.ts';
@@ -490,7 +491,8 @@ function makeSession(
   priority: ScaffoldSession['priority'] = 'support'
 ): ScaffoldSession {
   const planned = type==='long_ride'?weekMeta.plannedLong?.bike:type==='long_run'?weekMeta.plannedLong?.run:undefined;
-  const durationMinutes = planned ?? minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  const allotted = planned ?? minutesForSession(type, userParams, weekMeta, index, totalWeeks);
+  const durationMinutes = type === 'race_day' ? allotted : plannedDuration(allotted, type === 'brick_run' ? 8 : 0);
   const family = raceFamily(userParams.raceType);
   const prescribed = prescribeTriathlon(type, durationMinutes, phaseIntensity(weekMeta.phase, weekMeta.deload), userParams, family);
   if (!prescribed && planned && planned<60) rawDetails='Keep the entire session conversational with a gentle start and finish.';
