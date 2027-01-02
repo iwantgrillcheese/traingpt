@@ -1203,3 +1203,36 @@ test('70.3 route persists trimmed durations and does not invent a hard test for 
   const returningText = returning.calls[0].args.p_sessions.map(session => session.raw.details || '').join('\n');
   assert.doesNotMatch(returningText, /20 min hard|30 min at a hard|95-100% FTP|82-90% FTP/);
 });
+
+test('finalize saves explicit run HR text and durations, drops invalid bounds, and does not send them to the model', async t => {
+  routeClock(t)('2027-01-04T12:00:00Z');
+  const inputs = [];
+  const agent = async request => {
+    inputs.push(JSON.stringify(request.input ?? request.messages ?? ''));
+    return { output_text: 'not-json' };
+  };
+  const valid = { easy: { low: 128, high: 142 }, threshold: { low: 162, high: 172 } };
+  const call = metrics => finalize({
+    agent, raceDate: '2027-04-04', planType: 'running', raceType: '10K', maxHours: 5, metrics,
+  });
+  const pace = { runPace: '8:00 / mi', paceUnit: 'mi' };
+  const zoned = await call({ ...pace, runHrZones: valid });
+  const absent = await call(pace);
+  const invalid = await call({ ...pace, runHrZones: { easy: { low: 10, high: 20 }, threshold: { low: 180, high: 170 } } });
+  assert.equal(zoned.response.status, 200, zoned.payload.error);
+  assert.equal(absent.response.status, 200, absent.payload.error);
+  assert.equal(invalid.response.status, 200, invalid.payload.error);
+  const saved = result => result.calls[0].args.p_sessions;
+  const host = value => JSON.parse(JSON.stringify(value));
+  const shape = result => host(saved(result).map(session => [session.date, session.title, session.duration]));
+  assert.deepEqual(shape(zoned), shape(absent));
+  assert.deepEqual(shape(invalid), shape(absent));
+  const text = result => host(saved(result).map(session => `${session.raw.details}\n${session.raw.intensity}`).join('\n'));
+  assert.match(text(zoned), /128-142 bpm/);
+  assert.doesNotMatch(text(zoned), /Threshold HR|162-172 bpm/);
+  assert.equal(text(invalid), text(absent));
+  assert.deepEqual(JSON.parse(JSON.stringify(zoned.calls[0].args.p_plan.params.runHrZones)), valid);
+  assert.equal(invalid.calls[0].args.p_plan.params.runHrZones, undefined);
+  assert.equal(absent.calls[0].args.p_plan.params.runHrZones, undefined);
+  assert.ok(inputs.every(input => !input.includes('128-142') && !input.includes('average_heartrate') && !input.includes('max_heartrate')));
+});

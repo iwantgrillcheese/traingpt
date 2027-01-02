@@ -3,6 +3,7 @@ import { allocateTriathlonWeek } from './triathlonWeekBudget.ts';
 import { addDays, formatISO, isValid, parseISO } from 'date-fns';
 import { resolveAthleteContext } from './athleteContext.ts';
 import { scheduleAthleteContext, assertContextFeasible } from './scheduleAthleteContext.ts';
+import { intensityWithRunHr } from './runHrZones.ts';
 import type { UserParams, WeekJson, WeekMeta } from '@/types/plan';
 
 type ScaffoldSport = 'swim' | 'bike' | 'run' | 'strength' | 'other';
@@ -177,7 +178,7 @@ function ftpRange(ftp: unknown, low: number, high: number): string | null {
 }
 
 function bikeCue(userParams: UserParams, low: number, high: number, fallback: string): string {
-  const range = ftpRange(userParams.bikeFtp, low, high);
+  const range = ftpRange(userParams.bikeFtp ?? userParams.bikeFTP, low, high);
   return range ? `Target ${range}.` : fallback;
 }
 
@@ -245,12 +246,12 @@ function sessionPurpose(type: TriathlonSessionType, family: RaceFamily): string 
 function sessionIntensity(type: TriathlonSessionType, userParams: UserParams): string {
   switch (type) {
     case 'long_ride':
-      return ftpRange(userParams.bikeFtp, 0.65, 0.75) ?? 'Mostly Z2 / conversational endurance effort.';
+      return ftpRange(userParams.bikeFtp ?? userParams.bikeFTP, 0.65, 0.75) ?? 'Mostly Z2 / conversational endurance effort.';
     case 'bike_quality':
-      if (canThreshold(userParams)) return (ftpRange(userParams.bikeFtp, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.';
-      return ftpRange(userParams.bikeFtp, 0.82, 0.9) ?? 'Controlled tempo / upper aerobic effort, not maximal.';
+      if (canThreshold(userParams)) return (ftpRange(userParams.bikeFtp ?? userParams.bikeFTP, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.';
+      return ftpRange(userParams.bikeFtp ?? userParams.bikeFTP, 0.82, 0.9) ?? 'Controlled tempo / upper aerobic effort, not maximal.';
     case 'bike_endurance':
-      return ftpRange(userParams.bikeFtp, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.';
+      return ftpRange(userParams.bikeFtp ?? userParams.bikeFTP, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.';
     case 'brick_run':
       return easyRunRange(userParams) ?? 'Easy to steady, always controlled off the bike.';
     case 'long_run':
@@ -314,13 +315,14 @@ function composeSessionDetails(args: {
     : args.family === 'half' && args.type === 'run_easy'
       ? 'Add low-stress aerobic running and relaxed strides. No hard reps.'
       : sessionPurpose(args.type, args.family);
-  const intensity = downgraded
+  const rawIntensity = downgraded
     ? 'Easy conversational effort throughout; relaxed strides only if prescribed.'
     : args.family === 'half' && args.type === 'bike_quality' && aggressiveOk(args.userParams, 'bike')
-    ? (ftpRange(args.userParams.bikeFtp, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.'
+    ? (ftpRange(args.userParams.bikeFtp ?? args.userParams.bikeFTP, 0.95, 1) ?? 'Controlled hard effort, RPE 7/10') + ' during reps only.'
     : args.family === 'half' && args.type === 'bike_endurance'
-      ? ftpRange(args.userParams.bikeFtp, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.'
+      ? ftpRange(args.userParams.bikeFtp ?? args.userParams.bikeFTP, 0.65, 0.75) ?? 'Smooth aerobic endurance effort.'
       : sessionIntensity(args.type, args.userParams);
+  const intensity = intensityWithRunHr(args.type, rawIntensity, args.workout, args.userParams);
   const coachNote = downgraded ? 'Keep it comfortable; do not add hard intervals.' : sessionCoachNote(args.type, args.family);
   const workout = withDuration(args.durationMinutes, args.workout);
 
@@ -624,10 +626,15 @@ function prescribeHalf(
   phase: PhaseIntensity,
   userParams: UserParams,
 ): string | null {
-  const easyBike = userParams.bikeFtp ? 'easy, about 55-68% FTP' : 'easy and conversational';
-  const aerobicBike = userParams.bikeFtp ? 'aerobic, about 65-75% FTP' : 'aerobic and conversational';
-  const thresholdBike = userParams.bikeFtp ? 'controlled threshold at 95-100% FTP' : 'controlled threshold effort, RPE 7, even pacing';
-  const raceBike = userParams.bikeFtp ? 'sustainable 70.3 effort, about 70-80% FTP' : 'sustainable 70.3 effort, controlled not maximal';
+  const ftp = userParams.bikeFtp ?? userParams.bikeFTP;
+  const withWatts = (low: number, high: number, percent: string) => {
+    const watts = ftpRange(ftp, low, high);
+    return watts ? `${watts}` : percent;
+  };
+  const easyBike = ftp ? `easy, ${withWatts(0.55, 0.68, 'about 55-68% FTP')}` : 'easy and conversational';
+  const aerobicBike = ftp ? `aerobic, ${withWatts(0.65, 0.75, 'about 65-75% FTP')}` : 'aerobic and conversational';
+  const thresholdBike = ftp ? `controlled threshold at ${withWatts(0.95, 1, '95-100% FTP')}` : 'controlled threshold effort, RPE 7, even pacing';
+  const raceBike = ftp ? `sustainable 70.3 effort, ${withWatts(0.7, 0.8, 'about 70-80% FTP')}` : 'sustainable 70.3 effort, controlled not maximal';
   const hardBike = aggressiveOk(userParams, 'bike');
   const hardRun = aggressiveOk(userParams, 'run');
   const hardSwim = aggressiveOk(userParams, 'swim') && String(userParams.swimComfort ?? '').toLowerCase() === 'strong';

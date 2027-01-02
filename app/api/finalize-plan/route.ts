@@ -1,5 +1,6 @@
 import {athleteRecord,paths,planBuild,supportMinutes,transitionMinutes,progress,design,critique,reviewDisposition} from '@/utils/coachV2';
 import {applySessionTargets} from '@/utils/sessionTargets';
+import { parseRunHrZones } from '@/utils/runHrZones';
 import { constrainedPlanOffer, deliveredLoad, raceBuildGaps, recommendedBuildWeeks } from '@/utils/constrainedPlan';
 import {parseNumbers} from '@/mobile/src/utils/planReview';
 import {assessPlan,applyBaseline,recentLongest,restriction} from '@/utils/planAssessment';
@@ -444,6 +445,7 @@ export async function POST(req: Request) {
       athleteNotes: athleteNotesResolved,
       coachingPriorities: coachingPrioritiesResolved,
       paceUnit: finalPaceUnit,
+      runHrZones: parseRunHrZones(body.runHrZones),
       stravaHistorySummary,
       athleteContext: confirmedContext,
     });

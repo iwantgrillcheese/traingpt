@@ -1,4 +1,5 @@
 import type { UserParams, WeekJson } from '../types/plan';
+import { parseRunHrZones } from './runHrZones.ts';
 import { calculate, clock } from '../mobile/src/utils/fitness.ts';
 
 type Row = {
@@ -131,6 +132,10 @@ export function applySessionTargets(weeks: WeekJson[], p: UserParams, rows: Row[
       let guide = '';
       const detailTarget = s.details.match(/^Intensity:[ \t]*(.*)$/im)?.[1]?.trim() || '';
       let prior = s.intensity?.trim() || detailTarget;
+      const stated = parseRunHrZones(p.runHrZones);
+      const statedBpm = stated && [stated.easy, stated.threshold].some(range =>
+        range && prior.includes(`${range.low}-${range.high} bpm`));
+      if (statedBpm) continue;
       if (numericTarget.test(detailTarget) && detailTarget !== prior) continue;
       const suffix = prior.endsWith(baselineCue) ? baselineCue : '';
       const template = prior.slice(0, prior.length - suffix.length);

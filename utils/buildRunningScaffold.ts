@@ -3,6 +3,7 @@ import { addDays, formatISO, parseISO } from 'date-fns';
 import { resolveAthleteContext, hasSchedulingContext } from './athleteContext';
 import { assertContextFeasible, commitmentPenalty, assertAthleteContextHonored } from './scheduleAthleteContext';
 import { computeRunTargets } from './runTargets';
+import { withEasyHr } from './runHrZones.ts';
 import type { UserParams, WeekJson, WeekMeta } from '@/types/plan';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -15,11 +16,16 @@ function dayIndex(value: unknown): number | undefined {
 
 function easyIntensity(params: UserParams): string {
   const match = String(params.runPace ?? '').match(/(\d{1,2}):(\d{2})/);
-  if (!match || Number(match[2]) >= 60) return 'Conversational effort, RPE 2–3/10; walk breaks are welcome.';
+  if (!match || Number(match[2]) >= 60) {
+    return withEasyHr('Conversational effort, RPE 2–3/10; walk breaks are welcome.', params.runHrZones);
+  }
   const seconds = Number(match[1]) * 60 + Number(match[2]);
   const unit = params.paceUnit ?? (/\/\s*km/i.test(params.runPace ?? '') ? 'km' : 'mi');
   const pace = (offset: number) => { const extra = Math.round(offset / (unit === "km" ? 1.609344 : 1)); return `${Math.floor((seconds + extra) / 60)}:${String((seconds + extra) % 60).padStart(2, '0')}`; };
-  return `Approximately ${pace(75)}–${pace(115)}/${unit}; conversational RPE 2–3/10 takes priority over pace.`;
+  return withEasyHr(
+    `Approximately ${pace(75)}–${pace(115)}/${unit}; conversational RPE 2–3/10 takes priority over pace.`,
+    params.runHrZones,
+  );
 }
 
 /** Build a complete usable schedule without a model, network, or API key.
@@ -101,7 +107,9 @@ export function buildRunningPlanScaffold({ userParams, weekMeta }: {
         qualityUsed ||= quality;
         const workMinutes = quality ? Math.min(15, minutes - 20) : 0;
         const title = raceWeek ? 'Easy Shakeout' : long ? 'Long Run' : quality ? 'Controlled Tempo Run' : 'Easy Run';
-        const intensity = quality ? 'Controlled RPE 6/10 during the steady section; easy conversational effort otherwise.' : easyIntensity(userParams);
+        const intensity = quality
+          ? 'Controlled RPE 6/10 during the steady section; easy conversational effort otherwise.'
+          : easyIntensity(userParams);
         const workout = quality
           ? `${minutes}min total: 10min easy, ${workMinutes}min controlled steady running, ${minutes - 10 - workMinutes}min easy cooldown.`
           : `${minutes}min total at conversational effort. Begin and finish gently; use walk breaks as needed.`;
