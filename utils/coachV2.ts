@@ -1,6 +1,7 @@
 import type { UserParams, WeekJson, WeekMeta } from '../types/plan';
 import { parseStrategy, type Strategy } from './coachStrategy.ts';
-import { expectedPeakFloors } from './validateGeneratedPlan.ts';
+import { expectedPeakFloors, raceFamilyForValidation } from './validateGeneratedPlan.ts';
+import { plannedDuration } from './plannedDuration.ts';
 import { evidence } from '../mobile/src/utils/athleteEvidence.ts';
 
 type Activity = Parameters<typeof evidence>[0][number];
@@ -71,7 +72,29 @@ export function athleteRecord(rows: Activity[], now: number) {
   };
 }
 export type RecordV2 = ReturnType<typeof athleteRecord>;
-export type Path = { start: number; peak: number; weekly: number; basis: string };
+export type Path = { start: number; peak: number; weekly: number; basis: string; minimumPeak?: number; };
+const bikeSupportMinimum = 30;
+
+/** 70.3 endurance target, distinct from the validator's minimum readiness.
+ * The previous full scaffold's 180/210min is a reasonable upper candidate
+ * for experienced athletes with a supported current opening, not a mandate.
+ * Leave a practical second bike and run/swim slots inside the total budget.
+ */
+function feasibleBikePeak(p: UserParams, floor: number, runFloor: number, brickFloor: number, volume: number, opening: number, supported: boolean) {
+  if (p.planType !== 'triathlon' || raceFamilyForValidation(p.raceType) !== 'half' ||
+      p.secondaryEvent || p.assessment?.levels.bike === 'new' || !supported ||
+      floor < 150 || volume < 120 || opening < 60) return floor;
+  const blocked = new Set([p.restDay, ...(p.unavailableDays ?? [])].map(day => String(day ?? '').toLowerCase()));
+  const bikeDays = (p.sportAvailability?.bike ?? ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'])
+    .filter(day => !blocked.has(String(day).toLowerCase()));
+  if (bikeDays.length < 2) return floor;
+  const budget = Math.floor(Number(p.maxHours) * 60);
+  const reserved = runFloor + Math.max(10, brickFloor) + bikeSupportMinimum + 25 + (p.maxHours > 5 ? 60 : 30);
+  const candidate = floor + 30;
+  // Only whole, useful changes; if support and minimum anchors do not fit,
+  // let the existing readiness/constrained-plan logic remain authoritative.
+  return Math.max(floor, plannedDuration(Math.min(candidate, budget - reserved)));
+}
 function openingTemplate(p: UserParams, sport: Sport, budget: number) {
   const level = p.assessment?.levels?.[sport];
   const experience = String(p.experience || '');
@@ -145,10 +168,13 @@ export function paths(p: UserParams, record: RecordV2, confirmed: Partial<Record
           : (demonstrated ?? (weekly ? Math.round(weekly * 0.55) : initial)),
       ),
     );
+    const confirmedOpening = (manual || (confirmedMinutes && weekly != null && weekly > 0) || established);
+    const peak = s === 'bike' ? feasibleBikePeak(p, target, floors.longRun, floors.brickRun, volume, start, confirmedOpening) : target;
     result[s] = {
       start,
       weekly: volume || initial,
-      peak: target,
+      peak,
+      ...(s === 'bike' ? { minimumPeak: target } : {}),
       basis: manual || confirmedMinutes
         ? weekly === 0
           ? 'introductory'
@@ -421,8 +447,9 @@ export function trajectory(
     // Historical durability can support the existing return progression only
     // with recent activity and a nonzero current baseline. Never seed week one from a PR.
     const h = record[sport];
-    const pastCapacity = (h.year.repeatable ?? 0) >= path.peak ||
-      ((h.lifetime.repeatable ?? 0) >= path.peak && (h.year.longest ?? 0) >= path.peak);
+    const minimumPeak = path.minimumPeak ?? path.peak;
+    const pastCapacity = (h.year.repeatable ?? 0) >= minimumPeak ||
+      ((h.lifetime.repeatable ?? 0) >= minimumPeak && (h.year.longest ?? 0) >= minimumPeak);
     const rebuilding = returning && !novice && pastCapacity && h.month.sessions > 0 &&
       (p.assessment?.baseline[sport] ?? 0) > 0;
     const slow = novice || coach.pace === 'gentle';
@@ -439,8 +466,12 @@ export function trajectory(
       const objective = path.peak;
       const opening = Math.min(path.start, objective);
       const distance = Math.min(maxGain * index, ((objective - opening) * index) / steps);
-      const limit = Math.max(10, Math.round((opening + distance) * deload));
+      let limit = Math.max(10, Math.round((opening + distance) * deload));
       const cap = Math.max(10, Math.round((normal ? weekly : lastLoadingBudget) * deload));
+      // An optional peak extension must not displace a useful second ride in
+      // the discipline envelope. Never raise the floor or current envelope.
+      if (sport === 'bike' && path.minimumPeak != null && path.peak > path.minimumPeak && limit > path.minimumPeak)
+        limit = Math.min(limit, Math.max(path.minimumPeak, cap - bikeSupportMinimum));
 
       (targets[w.startDate] ??= {})[sport] = { limit, cap, easy: novice || (returning && index < 2) };
       if (normal) {
@@ -518,7 +549,8 @@ export function progress(weeks: WeekJson[], targets: ReturnType<typeof trajector
             ? Math.max(limit, Math.min(60, cap))
             : Math.max(10, Math.round(limit * 0.85));
         if (item === brick || available < reserve) reserve = 0;
-        const minutes = Math.min(old, max, long(item) ? available : available - reserve);
+        const unrounded = Math.min(old, max, long(item) ? available : available - reserve);
+        const minutes = plannedDuration(unrounded, item.type === 'brick_run' ? transitionMinutes : 0);
         const minimum = item.type === 'brick_run' ? transitionMinutes : long(item) || item.priority === 'anchor' ? 10 :
           sport === 'bike' ? 30 : sport === 'run' ? 25 : 20;
         if (minutes < Math.min(old, minimum, max)) {

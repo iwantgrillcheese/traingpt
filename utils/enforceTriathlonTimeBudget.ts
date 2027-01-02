@@ -1,4 +1,5 @@
 import type { WeekJson } from '@/types/plan';
+import { plannedDuration } from './plannedDuration.ts';
 
 type Priority = 'anchor' | 'key' | 'support' | 'optional';
 type StructuredSession = Record<string, unknown> & {
@@ -109,8 +110,10 @@ export function enforceTriathlonTimeBudget({
         if (excess <= 0) break;
         const current = nextDurations.get(slot) ?? slot.duration;
         const reducible = Math.max(0, current - slot.floor);
-        const reduction = Math.min(reducible, excess);
-        nextDurations.set(slot, current - reduction);
+        const raw = current - Math.min(reducible, excess);
+        const next = plannedDuration(raw, slot.floor);
+        const reduction = current - next;
+        nextDurations.set(slot, next);
         excess -= reduction;
       }
     }
@@ -124,8 +127,10 @@ export function enforceTriathlonTimeBudget({
         const current = nextDurations.get(slot) ?? slot.duration;
         const absoluteFloor = slot.priority === 'anchor' ? 25 : 10;
         const reducible = Math.max(0, current - absoluteFloor);
-        const reduction = Math.min(reducible, excess);
-        nextDurations.set(slot, current - reduction);
+        const raw = current - Math.min(reducible, excess);
+        const next = plannedDuration(raw, absoluteFloor);
+        const reduction = current - next;
+        nextDurations.set(slot, next);
         excess -= reduction;
       }
     }

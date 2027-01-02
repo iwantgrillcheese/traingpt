@@ -1,6 +1,7 @@
 import type { SecondaryEvent, UserParams, WeekJson } from '@/types/plan';
 import { SchedulingConflict } from './sportAvailability.ts';
 import { allocateTriathlonWeek, usefulMinimum } from './triathlonWeekBudget.ts';
+import { plannedDuration } from './plannedDuration.ts';
 
 const DAY = 86_400_000;
 const difference = (a: string, b: string) => Math.round((Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / DAY);
@@ -53,7 +54,7 @@ export function integrateSecondaryEvent(weeks: WeekJson[], params: UserParams): 
         let needed = Math.max(0, target - baseline);
         let transferred = 0;
         for (const donor of workouts.filter(item => item !== long && item.sport !== 'swim' && item.priority !== 'anchor' && item.type !== 'brick_run')) {
-          const take = Math.min(needed, Math.max(0, (donor.durationMinutes ?? 0) - usefulMinimum(donor)));
+          const take = Math.floor(Math.min(needed, Math.max(0, (donor.durationMinutes ?? 0) - usefulMinimum(donor))) / 5) * 5;
           donor.durationMinutes = (donor.durationMinutes ?? 0) - take;
           transferred += take; needed -= take;
           if (!needed) break;
@@ -90,7 +91,7 @@ export function integrateSecondaryEvent(weeks: WeekJson[], params: UserParams): 
     if (!raceWeek && !taper && !recovery && !primaryTaper && sinceEvent > 14 && sinceEvent <= 28) {
       const factor = sinceEvent <= 21 ? 0.75 : 0.9;
       for (const item of training) {
-        item.durationMinutes = Math.max(usefulMinimum(item), Math.round((item.durationMinutes ?? 0) * factor));
+        item.durationMinutes = Math.max(usefulMinimum(item), plannedDuration((item.durationMinutes ?? 0) * factor));
       }
       week.debug = [week.debug, `Deliberate post-event rebuilding at ${Math.round(factor * 100)}% of scaffold; normal progression resumes after four weeks.`].filter(Boolean).join('\n');
     }

@@ -1,5 +1,6 @@
 import type { WeekJson } from '@/types/plan';
 import { SchedulingConflict } from './sportAvailability.ts';
+import { plannedDuration, reductionStep } from './plannedDuration.ts';
 
 type Workout = Exclude<WeekJson['days'][string][number], string>;
 
@@ -14,7 +15,7 @@ export function usefulMinimum(item: Workout): number {
 }
 
 export function retimeWorkout(item: Workout, minutes: number): Workout {
-  const durationMinutes = Math.round(minutes);
+  const durationMinutes = item.type === 'race_day' ? Math.round(minutes) : plannedDuration(minutes, item.type === 'brick_run' ? 8 : 0);
   const details = item.details?.replace(/(Workout:\s*)(?:\d+h(?:\s+\d+min)?|\d+min)(?:\s+total)?\.?/i, `$1${durationMinutes}min.`);
   return { ...item, durationMinutes, ...(details ? { details } : {}) };
 }
@@ -37,8 +38,9 @@ export function allocateTriathlonWeek(week: WeekJson, budgetMinutes: number, pro
       if (!available.length) break;
       for (const item of available) {
         if (excess <= 0) break;
-        durations.set(item, durations.get(item)! - 1);
-        excess -= 1;
+        const amount = reductionStep(durations.get(item)!, usefulMinimum(item));
+        durations.set(item, durations.get(item)! - amount);
+        excess -= amount;
       }
     }
   }

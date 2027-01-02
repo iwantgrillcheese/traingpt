@@ -1334,3 +1334,96 @@ test('running-only generation persists structured easy and tempo workouts withou
     assert.doesNotMatch(tempo.structured_workout,/162-172 bpm/);
   }
 });
+
+test('70.3 peaks exceed minimum floors when a current opening and balanced weekly budget support it', async t => {
+  routeClock(t)('2027-01-04T12:00:00Z');
+  const block = {focus:'balanced',objective:'Build durability'};
+  const agent = async request => ({output_text: JSON.stringify(request.instructions.includes('Independently') ?
+    {approved:true,summary:'Checked'} : {base:block,build:block,peak:block,assessment:'Current inputs',reason:'Progressive training',pace:'standard'})});
+  const shared={agent,planType:'triathlon',raceType:'70.3',raceDate:'2027-04-03',twoADaysAllowed:true,activities:[]};
+  const summarize = (result, hours) => {
+    assert.equal(result.response.status,200,result.payload.error);
+    assert.equal(result.calls.length,1);
+    const {p_plan:plan,p_sessions:rows}=result.calls[0].args;
+    const rides=rows.filter(s=>s.title==='Long Ride'&&s.date<plan.params.raceDate);
+    const peak=rides.reduce((best,s)=>s.duration>(best?.duration||0)?s:best,null);
+    const peakWeek=plan.weeks.find(w=>Object.hasOwn(w.days,peak.date));
+    const peakRows=rows.filter(s=>Object.hasOwn(peakWeek.days,s.date)&&s.sport!=='other');
+    for (const w of plan.weeks) {
+      const weekRows=rows.filter(s=>Object.hasOwn(w.days,s.date)&&s.sport!=='other');
+      assert.ok(weekRows.reduce((n,s)=>n+s.duration,0)<=hours*60, w.label);
+      for(const s of weekRows) {
+        assert.equal(s.duration,s.raw.durationMinutes,s.title);
+        assert.ok(s.duration%5===0 || s.duration===8, s.title+' '+s.duration);
+        assert.ok(s.structured_workout, JSON.stringify(s));
+        const declared = s.details.match(/^Workout:\s*(?:(\d+)h(?:\s+(\d+)min)?|(\d+)min)/im);
+        assert.ok(declared, s.title+' '+s.details);
+        assert.equal(declared[3] ? Number(declared[3]) : Number(declared[1])*60 + Number(declared[2] || 0), s.duration);
+        if(/Swim Benchmark/.test(s.title)) continue;
+        const segments=[...s.structured_workout.matchAll(/^- (\d+) min /gm)].map(m=>+m[1]);
+        assert.equal(segments.reduce((n,x)=>n+x,0),s.duration,s.title+' '+s.structured_workout);
+      }
+    }
+    return {plan,rows,rides,peak,peakRows};
+  };
+  const regular = {safety:'not_reported',minutes:{bike:'180',run:'100',swim:'70'},
+    longest:{bike:'107',run:'50'},levels:{bike:'regular',run:'regular',swim:'regular'}};
+  for(const [experience,hours,floor,expected] of [['Advanced',12,180,210],['Intermediate',8,150,180]]) {
+    const result=await finalize({...shared,maxHours:hours,metrics:{engine:'v2',experience,useStravaHistory:false,bikeFtp:250,runPace:'7:30 / mi',swimPace:'1:40 / 100m'},coachingReview:regular});
+    const {plan,rows,rides,peak,peakRows}=summarize(result,hours);
+    assert.equal(plan.metadata.paths.bike.minimumPeak,floor);
+    assert.equal(plan.metadata.paths.bike.peak,expected);
+    assert.equal(rides[0].duration,105,'107 min cap is selected as 105, never inflated');
+    assert.ok(peak.duration>floor,JSON.stringify({experience,peak,route:plan.metadata.paths.bike}));
+    assert.ok(peak.duration<=expected);
+    assert.ok(peakRows.some(s=>s.sport==='bike'&&s.title!=='Long Ride'&&s.duration>=30));
+    assert.ok(peakRows.some(s=>s.sport==='run')&&peakRows.some(s=>s.sport==='swim'));
+    const brick=rows.find(s=>s.title==='Brick Run');
+    assert.equal(brick.duration,10,'Normal opening 12 min brick becomes 10 min');
+    assert.ok(!rows.some(s=>s.sport!=='other'&&[12,107].includes(s.duration)));
+    console.log('Peak fixture',experience,hours,peak.duration,peakRows.filter(s=>s.sport==='bike').reduce((n,s)=>n+s.duration,0));
+  }
+  const establishedRows=[1,8,15,22].flatMap(age=>[['Ride',107],['Ride',73],['Run',50],['Run',50],['Swim',35],['Swim',35]].map(([sport_type,minutes],i)=>({sport_type,moving_time:minutes*60,start_date:new Date(Date.parse('2027-01-04T12:00:00Z')-(age+i%2)*86400000).toISOString()})));
+  const measured=await finalize({...shared,activities:establishedRows,maxHours:10,metrics:{engine:'v2',experience:'Advanced',useStravaHistory:true},
+    coachingReview:{safety:'not_reported',minutes:{},longest:{},levels:{bike:'regular',run:'regular',swim:'regular'}}});
+  const measuredPlan=summarize(measured,10);
+  assert.equal(measuredPlan.plan.params.assessment.sources.bike,'recent activity');
+  assert.equal(measuredPlan.plan.metadata.paths.bike.basis,'recent sessions');
+  assert.equal(measuredPlan.plan.metadata.paths.bike.peak,210);
+  assert.ok(measuredPlan.peak.duration>180);
+  const supportedReturn={...regular,minutes:{bike:'150',run:'100',swim:'70'},longest:{bike:'85',run:'50'},levels:{bike:'returning',run:'returning',swim:'regular'}};
+  const returningSupported=await finalize({...shared,maxHours:12,metrics:{engine:'v2',experience:'Advanced',useStravaHistory:false},coachingReview:supportedReturn});
+  const returnPlan=summarize(returningSupported,12);
+  assert.equal(returnPlan.plan.metadata.paths.bike.peak,210);
+  assert.equal(returnPlan.rides[0].duration,85);
+  assert.ok(returnPlan.peak.duration>180 && returnPlan.peak.duration<=210);
+  console.log('Verified history peak',measuredPlan.peak.duration,'supported return peak',returnPlan.peak.duration);
+  // An experienced returning athlete with thin evidence or an old long ride
+  // alone must not seed a new ambitious opening or invent a larger target.
+  const old=[{sport_type:'Ride',moving_time:176*60,start_date:'2026-11-29'}];
+  for(const [label,review] of [
+    ['low',{safety:'not_reported',minutes:{bike:'40',run:'40',swim:'40'},longest:{},levels:{bike:'returning',run:'returning',swim:'returning'}}],
+    ['unknown',{safety:'not_reported',minutes:{},longest:{},levels:{bike:'returning',run:'returning',swim:'returning'}}]
+  ]) {
+    const result=await finalize({...shared,activities:old,maxHours:8,metrics:{engine:'v2',experience:'Advanced',useStravaHistory:true},coachingReview:review});
+    const {plan,rides,peak}=summarize(result,8);
+    assert.equal(plan.metadata.paths.bike.peak,180);
+    assert.ok(rides[0].duration<=45,label);
+    assert.ok(peak.duration<=180);
+    if(peak.duration<180) assert.match(result.payload.readinessWarnings.join(' '),/Long Ride peaks at/);
+  }
+  const tight=await finalize({...shared,maxHours:5,metrics:{engine:'v2',experience:'Advanced',useStravaHistory:false},coachingReview:{...regular,minutes:{bike:'120',run:'80',swim:'50'},longest:{bike:'75',run:'40'}}});
+  const {plan:tightPlan,peak:tightPeak}=summarize(tight,5);
+  assert.equal(tightPlan.metadata.paths.bike.peak,180);
+  assert.ok(tightPeak.duration<=180);
+  const limited={safety:'not_reported',minutes:{bike:'0',run:'60',swim:'60'},longest:{},levels:{bike:'returning',run:'returning',swim:'regular'}};
+  const constrained={...shared,maxHours:8,metrics:{engine:'v2',experience:'Advanced',useStravaHistory:false},coachingReview:limited};
+  const offer=await finalize(constrained), offered=summarize(offer,8);
+  assert.equal(offered.plan.metadata.paths.bike.peak,180);
+  assert.match(offer.payload.readinessWarnings.join(' '),/not a race-ready promise/);
+  assert.ok(offer.payload.constrainedPlanToken);
+  const accepted=await finalize({...constrained,metrics:{...constrained.metrics,acceptConstrainedPlanToken:offer.payload.constrainedPlanToken}});
+  const acceptedPlan=summarize(accepted,8).plan;
+  assert.equal(acceptedPlan.metadata.constrainedPlan.accepted,true);
+  assert.match(accepted.payload.readinessWarnings.join(' '),/not a race-ready promise/);
+});
