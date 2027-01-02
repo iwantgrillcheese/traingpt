@@ -156,7 +156,7 @@ export function calibrate(
         title = 'Bike Threshold';
         intensity = Math.round(p.bikeFtp * 0.95) + '-' + p.bikeFtp + ' W during reps only.';
         work =
-          'Warm up for 12 min, then 2 × 8 min near threshold with 4 min easy between. Cool down easily for the remaining time.';
+          `Warm up for 12 min, then 2 × 8 min near threshold with 4 min easy between. Cool down easily for ${minutes - 32} min.`;
         note = 'Keep both efforts even. Back off if form fades.';
         dates.add(t);
         landTest = true;

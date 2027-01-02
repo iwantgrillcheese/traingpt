@@ -1,5 +1,5 @@
 import type { UserParams, WeekJson } from '../types/plan';
-import { parseRunHrZones } from './runHrZones.ts';
+import { parseRunHrZones, withEasyHr } from './runHrZones.ts';
 import { calculate, clock } from '../mobile/src/utils/fitness.ts';
 
 type Row = {
@@ -43,7 +43,7 @@ function observed(rows: Row[], now: number, unit: string) {
   };
 }
 
-const numericTarget = /\d\s*W\b|\d\s*\/\s*(km|mi|100\s*m)\b|\bCSS(?: reference)?\s+\d+:\d\d\b/i;
+const numericTarget = /\d\s*bpm\b|\d\s*W\b|\d\s*\/\s*(km|mi|100\s*m)\b|\bCSS(?: reference)?\s+\d+:\d\d\b/i;
 const baselineCue = ' Conversational throughout. Take breaks as needed.';
 
 // Match the two scaffold templates, not arbitrary workout ranges. Triathlon
@@ -165,6 +165,13 @@ export function applySessionTargets(weeks: WeekJson[], p: UserParams, rows: Row[
           refs[sport] +
           ' (activity averages, not a threshold). ' +
           (quality ? 'Use effort for work intervals.' : 'Stay conversational even if slower or easier.');
+      }
+      const easyHrNeeded = sport === 'run' && !!stated?.easy && /^(run_easy|long_run|brick_run)$/.test(s.type || '')
+        && !/threshold|interval|never faster|cap at/i.test(prior);
+      if (easyHrNeeded) {
+        s.intensity = withEasyHr(scaffold ? scaffold.intensity + suffix : (guide && !numericTarget.test(prior) ? (guide + ' ' + prior).trim() : prior), stated);
+        s.details = retainTarget(scaffold?.details ?? s.details, s.intensity);
+        continue;
       }
       if (!scaffold && (!guide || numericTarget.test(prior))) continue;
       s.intensity = scaffold ? scaffold.intensity + suffix : (guide + ' ' + prior).trim();

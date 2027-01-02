@@ -1,3 +1,4 @@
+import { structuredWorkoutFromDetails } from '@/utils/workoutPrescription';
 // /app/api/enrich-week/route.ts
 //
 // Enriches a single week of an already-saved running or triathlon plan.
@@ -117,6 +118,7 @@ function buildEnrichUserPrompt({
 
   for (const [date, items] of Object.entries(week.days ?? {})) {
     for (const item of asStructuredSessions(items)) {
+      if (structuredWorkoutFromDetails(item)) continue;
       slots.push({
         date,
         sport: item.sport ?? '',
@@ -205,7 +207,10 @@ export async function POST(req: Request) {
     const model = process.env.ENRICH_MODEL ?? process.env.PLAN_MODEL ?? 'gpt-4o';
 
     let enriched: EnrichedSessionOut[] = [];
-    try {
+    const trainingSlots = Object.values(week.days).flatMap(asStructuredSessions).filter(session => session.type !== 'race_day');
+    if (!trainingSlots.length) return NextResponse.json({ ok: true, enrichedCount: 0, kept: 'scaffold' });
+    const needsEnrichment = trainingSlots.some(session => !structuredWorkoutFromDetails(session));
+    if (needsEnrichment) try {
       const openai = getOpenAI();
       const resp = await openai.chat.completions.create(
         stripUnsupportedParams({
@@ -238,6 +243,7 @@ export async function POST(req: Request) {
     for (const [date, items] of Object.entries(week.days)) {
       const sessions = asStructuredSessions(items);
       for (const session of sessions) {
+        if (structuredWorkoutFromDetails(session)) continue;
         const match = enriched.find(
           (e) =>
             isPlainRecord(e) &&
@@ -293,7 +299,7 @@ export async function POST(req: Request) {
     for (const update of updates) {
       const { data: rows } = await supabase
         .from('sessions')
-        .select('id, title')
+        .select('id, title, duration')
         .eq('user_id', user.id)
         .eq('plan_id', planId)
         .eq('date', update.date)
@@ -306,7 +312,7 @@ export async function POST(req: Request) {
           : candidates.find((r) => String(r.title ?? '').trim().toLowerCase() === update.title.trim().toLowerCase());
 
       if (target?.id) {
-        await supabase.from('sessions').update({ details: update.details }).eq('id', target.id);
+        await supabase.from('sessions').update({ details: update.details, structured_workout: structuredWorkoutFromDetails({title: update.title, sport: update.sport, durationMinutes: target.duration, details: update.details}) }).eq('id', target.id);
       }
     }
 

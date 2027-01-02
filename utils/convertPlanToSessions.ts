@@ -1,5 +1,6 @@
 // utils/convertPlanToSessions.ts
 import { addDays, formatISO, isValid, parseISO } from 'date-fns';
+import { structuredWorkoutFromDetails } from './workoutPrescription.ts';
 
 /**
  * DB-backed sport values only.
@@ -312,7 +313,7 @@ function buildRow({
     raw,
     status: 'planned',
     strava_id: null,
-    structured_workout: null,
+    structured_workout: structuredWorkoutFromDetails({ title: cleanedTitle, sport, durationMinutes: duration ?? undefined, details: details ?? undefined, intensity: raw?.intensity }),
   };
 }
 

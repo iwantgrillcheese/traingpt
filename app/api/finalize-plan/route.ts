@@ -315,7 +315,23 @@ export async function POST(req: Request) {
     if (!isValidDate(raceDateParsed)) {
       return NextResponse.json({ ok: false, error: "Choose a valid race date." }, { status: 400 });
     }
-    const todayISO = formatISO(new Date(), { representation: "date" });
+    // The server may be in UTC while the athlete is still on the previous
+    // calendar day. Preserve the legacy server-local behavior if omitted.
+    let todayISO = formatISO(new Date(), { representation: "date" });
+    if (body.timeZone !== undefined) {
+      try {
+        if (typeof body.timeZone !== 'string' || body.timeZone.length > 100 ||
+          !/^(?:UTC|[A-Za-z_][A-Za-z0-9_+\-]*(?:\/[A-Za-z0-9_+\-]+)+)$/.test(body.timeZone))
+          throw new RangeError('Invalid time zone');
+        const localParts = new Intl.DateTimeFormat('en-US', {
+          timeZone: body.timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+        }).formatToParts(new Date());
+        const part = (type: string) => localParts.find(value => value.type === type)?.value;
+        todayISO = `${part('year')}-${part('month')}-${part('day')}`;
+      } catch {
+        return NextResponse.json({ ok: false, error: "Choose a valid time zone." }, { status: 400 });
+      }
+    }
     if (String(raceDate) < todayISO) {
       return NextResponse.json({ ok: false, error: "Race date must be today or later." }, { status: 400 });
     }
@@ -598,6 +614,17 @@ export async function POST(req: Request) {
       }
     }
     planForStorage.days=flattenWeekDays(planForStorage.weeks);
+    // Week 1 can be a partial calendar week. Surface the date and delivered
+    // minutes rather than pretending the first weekend represents a full week.
+    const firstWeek = planForStorage.weeks[0];
+    if (firstWeek && todayISO > firstWeek.startDate) {
+      const eligibleDates = Object.keys(firstWeek.days).filter(date => date >= todayISO);
+      planForStorage.metadata = { ...planForStorage.metadata, openingWeek: {
+        partial: true, eligibleFrom: todayISO, eligibleDays: eligibleDates.length,
+        plannedMinutes: Object.values(firstWeek.days).flat().reduce((sum, item) =>
+          sum + (typeof item === 'object' && item.type !== 'race_day' ? item.durationMinutes ?? 0 : 0), 0),
+      } };
+    }
     let checked = validateGeneratedPlan({plan: planForStorage,expectedWeeks: totalWeeks,userParams,opening});
     function qualityFailure() {
       const issues = [...checked.errors, ...checked.warnings];

@@ -83,6 +83,19 @@ function isQuality(session: StructuredPlanSession) {
   return /quality/.test(type) || /threshold|intervals|benchmark/.test(title);
 }
 
+function fitReducedWorkout(session: StructuredPlanSession) {
+  const minutes = Number(session.durationMinutes);
+  const sport = String(session.sport || '').toLowerCase();
+  if (!(minutes > 0) || !['run', 'bike', 'swim'].includes(sport)) return;
+  // Never display the previous longer interval sequence after reducing a
+  // session. The conservative adaptation is intentionally aerobic.
+  const safeIntensity = typeof session.intensity === 'string' &&
+    !/threshold|interval|tempo|stride|hard|race effort/i.test(session.intensity) ? session.intensity : '';
+  const intensity = (safeIntensity ? safeIntensity + ' ' : '') + 'Conversational RPE 2–3/10; stay comfortable.';
+  session.intensity = intensity;
+  session.details = `Purpose: Preserve consistency at the reduced training load.\nWorkout: ${minutes}min easy aerobic ${sport} at comfortable effort.\nIntensity: ${intensity}`;
+}
+
 function annotate(session: StructuredPlanSession, reason: string) {
   const details = String(session.details ?? '').trim();
   const line = `Adaptation: ${reason}`;
@@ -245,6 +258,7 @@ export function adaptNextWeek({
       if (current > cap) {
         const reason = `last week's ${missed.title} was missed, so this one repeats that progression (${cap}min) instead of building on a session that didn't happen.`;
         session.durationMinutes = cap;
+        fitReducedWorkout(session);
         annotate(session, reason);
         changes.push({
           date,
@@ -278,6 +292,7 @@ export function adaptNextWeek({
         if (next < current) {
           const reason = 'reset week after a mostly-missed week — rebuild consistency at lower volume before progressing again.';
           session.durationMinutes = next;
+          fitReducedWorkout(session);
           annotate(session, reason);
           changes.push({
             date,

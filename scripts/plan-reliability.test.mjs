@@ -1236,3 +1236,101 @@ test('finalize saves explicit run HR text and durations, drops invalid bounds, a
   assert.equal(absent.calls[0].args.p_plan.params.runHrZones, undefined);
   assert.ok(inputs.every(input => !input.includes('128-142') && !input.includes('average_heartrate') && !input.includes('max_heartrate')));
 });
+
+test('new plans persist executable workouts and make partial opening weeks explicit', async t => {
+  const setClock = routeClock(t);
+  const block = { focus: 'balanced', objective: 'Build durability' };
+  const agent = async request => ({ output_text: JSON.stringify(request.instructions.includes('Independently')
+    ? { approved: true, summary: 'Checked' }
+    : { base: block, build: block, peak: block, assessment: 'Template', reason: 'Manual inputs', pace: 'standard' }) });
+  const review = { safety: 'not_reported', minutes: { bike: '180', run: '100', swim: '70' }, longest: { bike: '90', run: '45' }, levels: { bike: 'regular', run: 'regular', swim: 'regular' } };
+  const metrics = { engine: 'v2', experience: 'Intermediate', useStravaHistory: false,
+    bikeFtp: 250, runPace: '7:30 / mi', paceUnit: 'mi', swimPace: '1:40 / 100m',
+    runHrZones: { easy: { low: 128, high: 142 }, threshold: { low: 162, high: 172 } }, timeZone: 'UTC' };
+  const shared = { agent, planType: 'triathlon', raceType: '70.3', maxHours: 8, twoADaysAllowed: true, raceDate: '2027-04-03', activities: [],
+    coachingReview: review, metrics };
+  setClock('2027-01-02T04:07:00Z');
+  const fixture = await finalize(shared);
+  assert.equal(fixture.response.status, 200, fixture.payload.error);
+  const { p_plan: plan, p_sessions: rows } = fixture.calls[0].args;
+  const first = rows.filter(s => s.date <= '2027-01-03');
+  assert.ok(first.length > 0 && first.every(s => s.date >= '2027-01-02'));
+  assert.equal(plan.metadata.openingWeek.partial, true);
+  assert.equal(plan.metadata.openingWeek.eligibleDays, 2);
+  assert.equal(plan.metadata.openingWeek.plannedMinutes, first.reduce((sum, s) => sum + s.duration, 0));
+  assert.equal(plan.params.raceDate, '2027-04-03');
+  const local = await finalize({ ...shared, metrics: { ...metrics, timeZone: 'America/Los_Angeles' } });
+  assert.equal(local.response.status, 200, local.payload.error);
+  assert.equal(local.calls[0].args.p_plan.metadata.openingWeek.eligibleFrom, '2027-01-01');
+  assert.equal(local.calls[0].args.p_plan.metadata.openingWeek.eligibleDays, 3);
+  assert.equal(local.calls[0].args.p_plan.params.raceDate, '2027-04-03');
+  const invalid = await finalize({ ...shared, metrics: { ...metrics, timeZone: 'Garbage/Zone' } });
+  assert.equal(invalid.response.status, 400);
+  assert.equal(invalid.calls.length, 0);
+  const brick = first.find(s => s.title === 'Brick Run');
+  assert.ok(brick && typeof brick.structured_workout === 'string', JSON.stringify(first));
+  assert.match(brick.structured_workout, /Main Set:/);
+  assert.match(brick.structured_workout, /128-142 bpm/);
+  assert.match(brick.details, /128-142 bpm/);
+  const bike = rows.find(s => s.title === 'Long Ride' && s.structured_workout?.includes('65-75% FTP'));
+  assert.ok(bike);
+  assert.match(bike.structured_workout, /\d+-\d+W \(65-75% FTP\)/);
+  const swim = rows.find(s => s.sport === 'swim' && /Swim Technique/.test(s.title) && s.structured_workout?.includes('catch-up drill'));
+  assert.ok(swim);
+  for (const row of rows.filter(s => s.structured_workout && s.duration && !/Swim Benchmark/.test(s.title))) {
+    const parts = [...row.structured_workout.matchAll(/^- (\d+) min /gm)].map(match => Number(match[1]));
+    assert.equal(parts.reduce((a, b) => a + b, 0), row.duration, row.title + ' ' + row.structured_workout);
+  }
+  const missing = rows.filter(s => s.duration && s.sport !== 'other' && !s.structured_workout);
+  assert.deepEqual(JSON.parse(JSON.stringify(missing)), [], JSON.stringify(missing.slice(0, 4)));
+  const returning = await finalize({ ...shared, metrics: { engine: 'v2', useStravaHistory: false, experience: 'Returning' },
+    coachingReview: { safety: 'not_reported', minutes: { bike: '40', run: '20', swim: '20' }, longest: {},
+      levels: { bike: 'returning', run: 'returning', swim: 'returning' } } });
+  assert.equal(returning.response.status, 200, returning.payload.error);
+  const unmeasured = returning.calls[0].args.p_sessions;
+  const text = unmeasured.map(s => s.structured_workout).filter(Boolean).join('\n');
+  assert.match(text, /RPE/);
+  assert.doesNotMatch(text, /\d+-\d+ bpm|\d+-\d+W|\d+:\d\d\/mi|\d+:\d\d\s*\/\s*100m|20 min hard|30 min at a hard/);
+  const returningMissing = unmeasured.filter(s => s.duration && s.sport !== 'other' && !s.structured_workout);
+  assert.deepEqual(JSON.parse(JSON.stringify(returningMissing)), [], JSON.stringify(returningMissing.slice(0, 4)));
+});
+
+
+test('reduced sessions never retain longer structured intervals; legacy malformed details stay unstructured', async () => {
+  const { structuredWorkoutFromDetails } = await load('utils/workoutPrescription.ts');
+  const original = { title: 'Long Ride', sport: 'bike', type: 'long_ride', durationMinutes: 90, priority: 'anchor',
+    details: 'Purpose: Aerobic strength.\nWorkout: 90min. 10 min warmup + 70 min aerobic + 10 min cooldown\nIntensity: Conversational', intensity: 'Conversational' };
+  assert.match(structuredWorkoutFromDetails(original), /70 min aerobic/);
+  assert.equal(structuredWorkoutFromDetails({ ...original, durationMinutes: 45 }), null);
+  const result = adaptation.adaptNextWeek({ nextWeek: { days: { '2027-01-10': [original] } },
+    inputs: { plannedCount: 5, completedCount: 4, complianceRatio: 0.8, missedAnchors: [{title:'Long Ride',durationMinutes:45}], nextWeekIsRaceWeek: false, nextWeekDeload: false } });
+  const reduced = result.week.days['2027-01-10'][0];
+  assert.equal(reduced.durationMinutes, 45);
+  assert.doesNotMatch(reduced.details, /90min|70 min aerobic/);
+  const structured = structuredWorkoutFromDetails(reduced);
+  assert.ok(structured);
+  assert.equal([...structured.matchAll(/^- (\d+) min /gm)].reduce((sum, m) => sum + Number(m[1]), 0), 45);
+  assert.equal(structuredWorkoutFromDetails({ ...original, details: 'Custom athlete notes' }), null);
+  const shortened = structuredWorkoutFromDetails({ title: 'Run Easy', sport: 'run', durationMinutes: 12, details: 'Workout: 12min easy aerobic run' });
+  assert.match(shortened, /12 min run conversationally/);
+});
+
+
+test('running-only generation persists structured easy and tempo workouts without threshold HR on tempo', async t => {
+  routeClock(t)('2027-01-04T12:00:00Z');
+  const runHrZones = { easy: {low:128,high:142}, threshold: {low:162,high:172} };
+  const result = await finalize({ raceDate:'2027-04-03', raceType:'Half Marathon', planType:'running', maxHours:5,
+    metrics:{ runPace:'7:45 / mi', paceUnit:'mi', runHrZones, experience:'Intermediate' } });
+  assert.equal(result.response.status,200,result.payload.error);
+  const rows = result.calls[0].args.p_sessions.filter(s=>s.sport==='run');
+  assert.ok(rows.length > 20);
+  assert.ok(rows.every(s=>s.structured_workout), JSON.stringify(rows.filter(s=>!s.structured_workout).slice(0,2)));
+  const easy = rows.find(s=>s.title==='Easy Run');
+  assert.match(easy.structured_workout,/128-142 bpm/);
+  assert.doesNotMatch(easy.structured_workout,/162-172 bpm/);
+  const tempo = rows.find(s=>s.title==='Controlled Tempo Run');
+  if (tempo) {
+    assert.match(tempo.structured_workout,/RPE 6/);
+    assert.doesNotMatch(tempo.structured_workout,/162-172 bpm/);
+  }
+});
